@@ -6,6 +6,7 @@
 
 ## Contributors
 - Işıkalp Karakaş
+- Delfin Kütükcü
 
 ## Table of Contents
 1. [Task Matrix (Contribution Table)](#task-matrix-contribution-table)
@@ -31,12 +32,14 @@
 | 5. Correspondence Between Tests and Criteria | Işıkalp Karakaş | Coverage matrix and explanation for each test |
 | 6. Requirements Verified Outside the Acceptance Tests | Işıkalp Karakaş | Out-of-scope parts and where they are verified |
 | Appendices A to C | Işıkalp Karakaş | Traceability matrix, test data and SQL checks, result template |
+| Review and integration | Delfin Kütükçü | Review of the document against Requirements and Design Document 3.1; UC1 server implementation (LibraryRoom, library socket events) that AT-1 verifies (PR #11) |
 
 ## Change Record
 
 | Version | Date | Updated Section | Description of Changes | Updated By |
 | :--- | :--- | :--- | :--- | :--- |
 | 0.1 | 21/11/2026 | Initial Document | First draft of the acceptance criteria and the four acceptance tests (Sprint 1, task 20) | Işıkalp Karakaş |
+| 0.2 | 28/11/2026 | Contributors, Task Matrix | Added the review and integration contribution | Delfin Kütükçü |
 
 ---
 
