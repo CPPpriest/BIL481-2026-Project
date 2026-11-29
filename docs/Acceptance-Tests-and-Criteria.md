@@ -2,11 +2,12 @@
 
 **BIL 481 Software Engineering - Project Assignment 3 (Fall 2026)**  
 **Group:** DINC  
-**Version 0.1 (draft) · 21/11/2026**
+**Version 0.3 · 29/11/2026**
 
 ## Contributors
 - Işıkalp Karakaş
 - Delfin Kütükcü
+- Nildeniz Efe
 
 ## Table of Contents
 1. [Task Matrix (Contribution Table)](#task-matrix-contribution-table)
@@ -33,6 +34,7 @@
 | 6. Requirements Verified Outside the Acceptance Tests | Işıkalp Karakaş | Out-of-scope parts and where they are verified |
 | Appendices A to C | Işıkalp Karakaş | Traceability matrix, test data and SQL checks, result template |
 | Review and integration | Delfin Kütükçü | Review of the document against Requirements and Design Document 3.1; UC1 server implementation (LibraryRoom, library socket events) that AT-1 verifies (PR #11) |
+| Appendix A: UC3 traceability; review of AT-3 | Nildeniz Efe | Updated the FR-9, FR-10, and NFR-3 rows to the implemented store, REST endpoints, and purchase transaction; checked AT-3 (Section 4.3, Appendix B.2, B.3, B.5) against the implementation by running it (results in `docs/test-results/AT-3-Store.md`) |
 
 ## Change Record
 
@@ -40,6 +42,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | 0.1 | 21/11/2026 | Initial Document | First draft of the acceptance criteria and the four acceptance tests (Sprint 1, task 20) | Işıkalp Karakaş |
 | 0.2 | 28/11/2026 | Contributors, Task Matrix | Added the review and integration contribution | Delfin Kütükçü |
+| 0.3 | 29/11/2026 | Appendix A, Contributors, Task Matrix | UC3 rows of the traceability matrix (FR-9, FR-10, NFR-3) updated to the implementation on `main`, with links to the AT-3 results | Nildeniz Efe |
 
 ---
 
@@ -375,7 +378,7 @@ P5 is the Testing and Stabilization phase of the Project Plan (06/12/2026 to 16/
 
 ## Appendix A: Traceability Matrix
 
-Requirement → design element → implementation → acceptance criteria → acceptance test → other tests. The implementation column shows the state on 21/11/2026; task numbers refer to the Sprint 1 plan. Code paths are under `server/src/`, and the test files under `server/tests/`.
+Requirement → design element → implementation → acceptance criteria → acceptance test → other tests. The implementation column shows the state on 21/11/2026; the UC3 rows (FR-9, FR-10) and the store and authentication parts of NFR-3 show the state on 29/11/2026. Task numbers refer to the Sprint 1 plan. Code paths are under `server/src/`, and the test files under `server/tests/`.
 
 | Requirement | Design element (Design Document) | Implementation | Acceptance criteria | Acceptance test | Other tests |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -385,12 +388,12 @@ Requirement → design element → implementation → acceptance criteria → ac
 | FR-6 | 3.2: `StudyTimer`, `IdleState`, `RunningState`, `PausedState`, `getActiveDuration()` | Planned: task 13 | AC-2.1, AC-2.2, AC-2.3, AC-2.6, AC-2.8 | AT-2 | TC-03, TC-04 |
 | FR-7 | 3.2: `timer:autoPause`, `pausedCount` | Planned: tasks 12, 13. Implemented: `study_sessions.paused_count` (task 4) | AC-2.4, AC-2.5, AC-2.6, AC-2.7 | AT-2 | TC-03 |
 | FR-8 | 3.4: `PointService`, `StandardPointStrategy`, `StudySession.getActiveMinutes()` | Implemented: `points/`, `models/` | AC-4.1, AC-4.2, AC-4.3 | AT-4 | TC-04; `points.test.ts` |
-| FR-9 | 3.4: `TierPolicy`; 3.3: tier check in `canPurchase()` | Implemented: `points/TierPolicy.ts`, `store/StoreService.ts` (task 18) | AC-3.2, AC-3.5, AC-4.4, AC-4.5 | AT-3, AT-4 | TC-05; `points.test.ts`, `store.test.ts` |
-| FR-10 | 3.3: `StoreService`, `ItemFactory`, `StoreItem`, `Inventory`; `GET /api/store/items`, `POST /api/store/buy` | Implemented: `store/` (task 18); `items` and `inventory` tables and seed data (tasks 4, 21). Planned: `buyItem()` and the endpoints (task 19) | AC-3.1 to AC-3.9 | AT-3 | TC-05; `store.test.ts` |
+| FR-9 | 3.4: `TierPolicy`; 3.3: tier check in `canPurchase()` | Implemented: `points/TierPolicy.ts`, `store/StoreService.ts` (task 18); `403 TIER_LOCKED` in `routes/storeRoutes.ts`; card states and tier bar in `client/src/store/cardState.ts`, `client/src/pages/StorePage.tsx` | AC-3.2, AC-3.5, AC-4.4, AC-4.5 | AT-3 (passed 29/11/2026), AT-4 | TC-05; `points.test.ts`, `store.test.ts`, `storeService.test.ts`, `client/src/store/cardState.test.ts` |
+| FR-10 | 3.3: `StoreService`, `ItemFactory`, `StoreItem`, `Inventory`; `GET /api/store/items`, `POST /api/store/buy` | Implemented: `store/` (task 18); `items` and `inventory` tables and seed data (tasks 4, 21); `StoreService.buyItem()` and `db/PgStoreRepository.ts` (task 19); `GET /api/store/items`, `POST /api/store/buy`, `GET /api/inventory` in `routes/storeRoutes.ts`; store screen `client/src/pages/StorePage.tsx` | AC-3.1 to AC-3.9 | AT-3 (passed 29/11/2026) | TC-05; `store.test.ts`, `storeService.test.ts`, `storeRepository.db.test.ts`, `routes/apiRoutes.test.ts` |
 | FR-16 | 3.4, step 7: the session is saved with its points | Implemented: `study_sessions` table (task 4), `PgSessionRepository.saveFinishedSession()` (task 15) | AC-2.8, AC-4.2, AC-4.6 | AT-2, AT-4 | TC-04; `sessionRepository.test.ts`, `sessionRepository.db.test.ts` |
 | NFR-1 | 3.1: the Observer pushes every change; no polling | Planned: tasks 10, 16 | AC-1.9 | AT-1 | TC-02, TC-09 |
 | NFR-2 | 2.2, 3.2: the server keeps the authoritative timer | Planned: task 13 | AC-2.9, AC-4.7 | AT-2, AT-4 | TC-10 |
-| NFR-3 | 2.3: authenticated REST and WebSocket; 3.3: purchase in one transaction | Implemented: database constraints (task 4), parameterized queries (task 15). Planned: authentication (task 11), chat input checks (task 14), purchase transaction (task 19) | AC-1.10, AC-1.11, AC-3.7, AC-3.8, AC-3.9 | AT-1, AT-3 | TC-01, TC-05, TC-07; `sessionRepository.db.test.ts` |
+| NFR-3 | 2.3: authenticated REST and WebSocket; 3.3: purchase in one transaction | Implemented: database constraints (task 4), parameterized queries (task 15), authentication (task 11: `auth/`, `routes/requireAuth.ts`, `sockets/socketAuth.ts`), purchase transaction with a row lock (task 19: `SELECT ... FOR UPDATE` in `db/PgStoreRepository.ts`), item id check (`routes/storeRoutes.ts`). Planned: chat input checks (task 14) | AC-1.10, AC-1.11, AC-3.7, AC-3.8, AC-3.9 | AT-1, AT-3 (AC-3.7 to AC-3.9 passed 29/11/2026) | TC-01, TC-05, TC-07; `sessionRepository.db.test.ts`, `storeRepository.db.test.ts`, `routes/apiRoutes.test.ts`, `app.test.ts` |
 | NFR-8 | 2.2: business logic covered by unit tests | Implemented: 49 automated tests for points, store, and sessions (5 of them need `TEST_DATABASE_URL`). Planned: CI (task 6), timer tests (task 13) | AC-2.10, AC-4.8 | AT-2, AT-4 | `npm test` |
 
 ## Appendix B: Test Data and SQL Checks
