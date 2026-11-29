@@ -1,4 +1,5 @@
 import { useSocket } from '../SocketContext';
+import { StudyTimerPanel } from '../components/StudyTimerPanel';
 
 /**
  * Place for the library screen (Use Case 1 and 2): the grid of six tables with
@@ -15,6 +16,7 @@ export function LibraryPage() {
       <p data-testid="socket-status">
         Real-time connection: <strong>{connected ? 'connected' : 'not connected'}</strong>
       </p>
+      <StudyTimerPanel />
     </section>
   );
 }
