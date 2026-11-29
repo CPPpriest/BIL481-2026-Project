@@ -1,0 +1,110 @@
+/* Chat panel of the library (Design Document 2.4, wireframe wf_library.png). */
+.chat-panel {
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-panel h2 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+
+.chat-list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fafafa;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-message {
+  align-self: flex-start;
+  max-width: 85%;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  padding: 4px 10px;
+  background: var(--bg);
+  /* Long words and the 140-character test message wrap instead of widening the panel. */
+  overflow-wrap: anywhere;
+}
+
+.chat-message.own {
+  align-self: flex-end;
+  background: var(--panel);
+}
+
+.chat-message.emoji .chat-content {
+  font-size: 1.2rem;
+}
+
+.chat-empty {
+  align-self: center;
+  margin: auto 0;
+}
+
+.chat-form {
+  display: flex;
+  gap: 8px;
+}
+
+.chat-form input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+}
+
+.chat-form button {
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  background: var(--panel);
+  padding: 8px 14px;
+  font-weight: 600;
+}
+
+.chat-counter {
+  text-align: right;
+  font-size: 0.85rem;
+}
+
+.chat-emojis {
+  display: flex;
+  gap: 6px;
+}
+
+.chat-emojis button {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 1.3rem;
+  line-height: 1;
+  padding: 4px 6px;
+}
+
+.chat-emojis button:hover:not(:disabled) {
+  background: var(--panel);
+}
+
+.chat-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--error);
+}
+
+.chat-note {
+  margin: 0;
+  font-size: 0.85rem;
+}
