@@ -43,6 +43,7 @@
 | Version | Date | Updated Section | Description of Changes | Updated By |
 | :--- | :--- | :--- | :--- | :--- |
 | 0.1 | 29/11/2026 | Initial Document | Report structure with the steps of AT-1 to AT-4 from the Acceptance Tests and Criteria document | Çınar Aktaş |
+| 0.2 | 29/11/2026 | 3 (AT-4 row), 4.4, 5 (AT-4 rows), 6 (I-AT4-1), 8 (AT-4 files) | Results of the AT-4 run on commit `6a634ad`, with evidence, active times, the issue found, and the AT-4 logs | Işıkalp Karakaş |
 
 ---
 
@@ -68,7 +69,7 @@ This report gives the results of the four acceptance tests AT-1 to AT-4 defined 
 | AT-1 | Interact in Library | Delfin Kütükcü | TODO / 15 | TODO (Pass / Fail) | TODO |
 | AT-2 | Manage Study Timer | Nadide Zeynep Dedeoğlu | TODO / 12 | TODO (Pass / Fail) | TODO |
 | AT-3 | Buy Items in Virtual Store | Nildeniz Efe | TODO / 10 | TODO (Pass / Fail) | TODO |
-| AT-4 | Calculate Points & Unlock Tiers | Işıkalp Karakaş | TODO / 7 | TODO (Pass / Fail) | TODO |
+| AT-4 | Calculate Points & Unlock Tiers | Işıkalp Karakaş | 6 / 7 | Fail (only step 2: missing note) | I-AT4-1 |
 
 A test is Pass only if all of its steps pass.
 
@@ -137,17 +138,25 @@ How to fill: write what you saw in *Observed result*, then `Pass` or `Fail`, and
 
 ### 4.4 AT-4: Calculate Points & Unlock Tiers
 
-**Tester:** Işıkalp Karakaş · **Code owner:** Işıkalp Karakaş · **Date:** TODO · **Result:** TODO
+**Tester:** Işıkalp Karakaş · **Code owners:** Delfin Kütükçü (points and tiers, `points/`), Nadide Zeynep Dedeoğlu (study timer), Işıkalp Karakaş (session saving `PgSessionRepository`, store screen) · **Date:** 29/11/2026, about 16:05 to 17:30 · **Result:** Fail, 6 of 7 steps passed (step 2: a note in the result is missing; the points and the saved data are correct)
+
+**How the test was run.** System test (acceptance level, validation) on a local build of commit `6a634ad` of `main`: the server was started with `npm run dev`, the client with `npm run dev` (Vite) in Google Chrome on macOS, and the local PostgreSQL database `studyloft` was checked with DBeaver. The steps of Section 4.4 of the Acceptance Tests document were followed in order with real sessions of 30, 14, and 15 active minutes, timed with a stopwatch; the browser tab stayed visible during every session. The account `atest_scholar` was registered through the application before step 1 and started with 0 points, 0 lifetime points, and Tier 1 (`evidence/at4-step0-start.jpg`). The server process was built from commit `6ecc22d`, which has the same `server/` code as `6a634ad` (`git diff 6ecc22d 6a634ad -- server` is empty).
 
 | Step | Expected result (short) | Observed result | Pass / Fail | Evidence | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | The result shows an active time of 30 min and +150 points, without a tier message | | | | |
-| 2 | The result shows an active time of 14 min and +0 points, with a note that at least 15 active minutes are needed | | | | |
-| 3 | The result shows an active time of 15 min, +75 points, and "Tier 2 unlocked". Top bar: 225 points, Tier 2 | | | | |
-| 4 | `users`: 225 points and 225 lifetime points | | | | |
-| 5 | The tier bar shows Tier 2 and 225 / 1000 lifetime points to Tier 3 | | | | |
-| 6 | Top bar: 25 points and Tier 2 | | | | |
-| 7 | `tests/points/points.test.ts` passes and contains the TC-04 cases (14 min 59 s gives 0 points, 27 min 45 s gives 135 points, 30 min gives 150 points) and the tier thresholds | | | | |
+| 1 | The result shows an active time of 30 min and +150 points, without a tier message | "Session finished! Active time: 30:35 · +150 pts", no tier message. Top bar 150 pts, Tier 1. The seat was released after the finish | Pass | `evidence/at4-step1.jpg` | |
+| 2 | The result shows an active time of 14 min and +0 points, with a note that at least 15 active minutes are needed | "Active time: 14:30 · +0 pts". Top bar 150 pts, Tier 1 (balances unchanged). **No note about the 15-minute minimum is shown** | Fail | `evidence/at4-step2.jpg` | I-AT4-1 |
+| 3 | The result shows an active time of 15 min, +75 points, and "Tier 2 unlocked". Top bar: 225 points, Tier 2 | "Active time: 15:30 · +75 pts · Tier 2 unlocked!". Top bar 225 pts, Tier 2 | Pass | `evidence/at4-step3.jpg` | |
+| 4 | `users`: 225 points and 225 lifetime points; `study_sessions`: (1830 ± 2, 0, 150), (870 ± 2, 0, 0), (930 ± 2, 0, 75), equal to the values shown in steps 1 to 3 | `users`: 225 / 225. Sessions 27, 28, 29 in this order: (1835, 0, 150), (870, 0, 0), (930, 0, 75). Every stored value equals the value shown in the result (30:35 = 1835 s, 14:30 = 870 s, 15:30 = 930 s). Session 1 is 5 s longer than planned (note D-1) | Pass | `evidence/at4-step4-users.jpg`, `evidence/at4-step4-sessions.jpg`, `evidence/sql-at4.txt` | |
+| 5 | The tier bar shows Tier 2 and 225 / 1000 lifetime points to Tier 3 | Tier bar "Tier 2 225 / 1000 lifetime pts to Tier 3". Sneakers (200) Buy, Wooden desk (300) Not enough points, Winter coat Tier 3 required; also Floor lamp, Bookshelf, and Hoodie Buy, Armchair Not enough points, Grand piano Tier 4 required | Pass | `evidence/at4-step5.jpg` | |
+| 6 | Top bar: 25 points and Tier 2. SQL: 25 points and 225 lifetime points | "Purchased: Sneakers, -200 pts. Added to your inventory." Top bar 25 pts, Tier 2; Sneakers Owned; tier bar still 225 / 1000. SQL: 25 / 225 | Pass | `evidence/at4-step6.jpg`, `evidence/at4-step6-sql.png` | |
+| 7 | `tests/points/points.test.ts` passes and contains the TC-04 cases (14 min 59 s gives 0 points, 27 min 45 s gives 135 points, 30 min gives 150 points) and the tier thresholds | `npm test` in `server/` on `6a634ad`: 15 suites passed, 3 skipped (the database tests, because `TEST_DATABASE_URL` was not set); 165 tests passed, 16 skipped, 0 failed. `points.test.ts` passed; it contains the "QA Plan TC-04" cases and the tier thresholds | Pass | `evidence/at4-step7-npm-test.jpg` | |
+
+**Notes**
+- **D-1 (test execution, not a defect):** in session 1 the stopwatch plan was Finish at 35:30 (active 30 min 30 s); the application showed and stored 30:35 (1835 s), so Finish was clicked about 5 s late. The stored value equals the shown value, and the whole number of active minutes (30) and the points (+150) are the planned ones. The 30 s margin of the session plan exists for this case.
+- **Criteria:** AC-4.1 (30 min gives +150, 15 min gives +75), AC-4.4 (Tier 1 at 150, Tier 2 at 225 with the unlock message once, Sneakers Buy), AC-4.5 (after spending: 25 points, lifetime points 225 and Tier 2 unchanged), AC-4.6 (three rows with duration, pause count, and points; the `finished_at` column is outside the saved screenshot), AC-4.7 (every shown value equals the stored value), AC-4.8 (0 failures), and AC-2.7 (the manual pause of session 1 left `paused_count` at 0) were met. AC-4.2 and AC-4.3 met their thresholds (14:30 gave +0 with unchanged balances and a saved row; 15:30 gave +75), but they are recorded as Fail because step 2 also checks them and failed for the missing note (rule of Section 1.4 of the Acceptance Tests document).
+- **Independence:** the tester wrote the session saving and the store screen used in steps 4 to 6; the point strategy and the timer were written by other members.
+- **Log:** the server log (`evidence/server-at4.log`, user 32) shows the registration, the login, one socket connection for the whole test (no reconnection), and the purchase (`POST /api/store/buy 200`). Timer events are not written to the server log; the sessions are verified with SQL.
 
 ## 5. Timing Results
 
@@ -164,6 +173,9 @@ Method and tables are in Appendix C of the Acceptance Tests document. Copy the r
 | Test | Session | Action | Planned time | Lap time |
 | :--- | :--- | :--- | :--- | :--- |
 | AT-2 | 1 | Tab hidden | 6:00 | |
+| AT-4 | 1 | Finish (after Pause at 20:00 and Resume at 25:00) | 35:30 | Lap not recorded; shown and stored active time 30:35 (1835 s), see D-1 |
+| AT-4 | 2 | Finish | 14:30 | Lap not recorded; shown and stored active time 14:30 (870 s) |
+| AT-4 | 3 | Finish | 15:30 | Lap not recorded; shown and stored active time 15:30 (930 s) |
 
 ## 6. Issues Found
 
@@ -172,6 +184,7 @@ Every Fail in Section 4 gets one row. Write failures honestly; a clear cause and
 | ID | Test / step | Severity (QA Plan labels) | What happened | Cause | Proposed solution | GitHub Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | I-1 | | | | | | |
+| I-AT4-1 | AT-4 / 2 | Minor | The result of a session under 15 active minutes shows "+0 pts" without the note that at least 15 active minutes are needed | The note is not implemented in `client/src/components/StudyTimerPanel.tsx`; the server result is correct (0 points, balances unchanged, session saved) | Show "At least 15 active minutes are needed to earn points." when `earnedPoints` is 0 and `activeDurationSec` is below 900, then repeat AT-4 step 2 | To be opened |
 
 ## 7. Analysis
 
@@ -192,3 +205,6 @@ Every Fail in Section 4 gets one row. Write failures honestly; a clear cause and
 | SQL outputs (Appendix B.3 queries) | `evidence/sql-at3.txt`, `evidence/sql-at4.txt` | |
 | Screenshots | `evidence/at<N>-step<M>.png` | one per important step |
 | WebSocket frames (AT-1, AT-2) | `evidence/ws-at1.png`, `evidence/ws-at2.png` | |
+| AT-4 SQL outputs | `evidence/sql-at4.txt` | steps 4 and 6, with the screenshots `at4-step4-users.jpg`, `at4-step4-sessions.jpg`, `at4-step6-sql.png` |
+| AT-4 server log | `evidence/server-at4.log` | server log of the test day; the AT-4 account is user 32 |
+| AT-4 screenshots | `evidence/at4-step0-start.jpg` to `evidence/at4-step7-npm-test.jpg` | one or two per step |

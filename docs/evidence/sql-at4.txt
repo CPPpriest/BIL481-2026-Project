@@ -1,0 +1,25 @@
+AT-4 SQL checks (Acceptance Tests and Criteria, Appendix B.3), database studyloft, run in DBeaver on 29/11/2026.
+Screenshots: at4-step4-users.jpg, at4-step4-sessions.jpg (step 4), at4-step6-sql.png (step 6).
+
+== Step 4, 17:20:01: balances after the three sessions
+SELECT username, points, lifetime_points FROM users WHERE username = 'atest_scholar';
+ username      | points | lifetime_points
+---------------+--------+-----------------
+ atest_scholar |    225 |             225
+
+== Step 4, 17:20:57: the three saved sessions, in order
+SELECT s.session_id, s.active_duration_sec, s.paused_count, s.points_earned, s.finished_at
+FROM study_sessions s JOIN users u ON u.user_id = s.user_id
+WHERE u.username = 'atest_scholar' ORDER BY s.session_id;
+ session_id | active_duration_sec | paused_count | points_earned
+------------+---------------------+--------------+---------------
+         27 |                1835 |            0 |           150
+         28 |                 870 |            0 |             0
+         29 |                 930 |            0 |            75
+(3 rows; the finished_at column is outside the saved screenshot)
+
+== Step 6, 17:26:17: balances after buying the Sneakers (200 points)
+SELECT username, points, lifetime_points FROM users WHERE username = 'atest_scholar';
+ username      | points | lifetime_points
+---------------+--------+-----------------
+ atest_scholar |     25 |             225
