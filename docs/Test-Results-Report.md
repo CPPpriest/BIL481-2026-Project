@@ -31,7 +31,7 @@
 | 3. Summary of Results | Çınar Aktaş | Pass/Fail summary of the four acceptance tests |
 | 4.1 AT-1 Interact in Library | Delfin Kütükcü | Step results, evidence, issues of AT-1 |
 | 4.2 AT-2 Manage Study Timer | Nadide Zeynep Dedeoğlu | Step results, evidence, issues of AT-2 |
-| 4.3 AT-3 Buy Items in Virtual Store | Nildeniz Efe | Step results, evidence (screenshots, browser check), issues of AT-3 |
+| 4.3 AT-3 Buy Items in Virtual Store | Nildeniz Efe | Step results, evidence (screenshots, browser check), issues of AT-3; screenshots of AT-1, AT-2, AT-4 key steps |
 | 4.4 AT-4 Calculate Points & Unlock Tiers | Işıkalp Karakaş | Step results, evidence, issues of AT-4 |
 | 5. Timing Results | Delfin Kütükcü, Nadide Zeynep Dedeoğlu, Işıkalp Karakaş | Timing samples (AT-1) and lap times (AT-2, AT-4) |
 | 6. Issues Found | Çınar Aktaş | Collected issues with cause and proposed solution |
@@ -44,6 +44,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | 0.1 | 29/11/2026 | Initial Document | Report structure with the steps of AT-1 to AT-4 from the Acceptance Tests and Criteria document | Çınar Aktaş |
 | 0.2 | 29/11/2026 | 3 (AT-4 row), 4.4, 5 (AT-4 rows), 6 (I-AT4-1), 8 (AT-4 files) | Results of the AT-4 run on commit `6a634ad`, with evidence, active times, the issue found, and the AT-4 logs | Işıkalp Karakaş |
+| 0.3 | 29/11/2026 | 3 (AT-3 row), 4.3, 6 (AT3-I2, AT3-I3, SCR-I1), 8 (AT-3 and screenshot files) | Results of the AT-3 run on commit `a229f05`, with evidence and the issues found | Nildeniz Efe |
 
 ---
 
@@ -68,7 +69,7 @@ This report gives the results of the four acceptance tests AT-1 to AT-4 defined 
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | AT-1 | Interact in Library | Delfin Kütükcü | TODO / 15 | TODO (Pass / Fail) | TODO |
 | AT-2 | Manage Study Timer | Nadide Zeynep Dedeoğlu | TODO / 12 | TODO (Pass / Fail) | TODO |
-| AT-3 | Buy Items in Virtual Store | Nildeniz Efe | TODO / 10 | TODO (Pass / Fail) | TODO |
+| AT-3 | Buy Items in Virtual Store | Nildeniz Efe | 10 / 10 | Pass | AT3-I2, AT3-I3 (minor, not failures) |
 | AT-4 | Calculate Points & Unlock Tiers | Işıkalp Karakaş | 6 / 7 | Fail (only step 2: missing note) | I-AT4-1 |
 
 A test is Pass only if all of its steps pass.
@@ -121,20 +122,29 @@ How to fill: write what you saw in *Observed result*, then `Pass` or `Fail`, and
 
 ### 4.3 AT-3: Buy Items in Virtual Store
 
-**Tester:** Nildeniz Efe · **Code owner:** Çınar Aktaş (code), Nildeniz Efe (tester) · **Date:** TODO · **Result:** TODO
+**Tester:** Nildeniz Efe · **Code owner:** Işıkalp Karakaş (store server and client, by the commits; the Project Plan assigns the store to Çınar Aktaş, task C-3) · **Date:** 29/11/2026 · **Result:** Pass, 10 of 10 steps passed
+
+**How the test was run.** System test (acceptance level, validation) on a local build of commit `a229f05` of `main`, repeated on `e791e67` with the same result: the server was started with `npm start`, the built client was served by the server at `http://localhost:3000`, and the PostgreSQL 16 database was created with `npm run db:reset` (8 store items). The store steps were done in Google Chrome 153 (1280 px window) through the login page, the direct requests with `curl` as in Appendix B.5, and the checks with the SQL queries of Appendix B.3. The steps were run in order with the script `docs/test-results/at3/run-at3.js`, which anyone can run again on the demo deployment. Full report with every output: [`test-results/AT-3-Store.md`](test-results/AT-3-Store.md).
 
 | Step | Expected result (short) | Observed result | Pass / Fail | Evidence | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | 8 items with name, cost, and tier; 5 furniture and 3 clothing items | | | | |
-| 2 | The cards match the "Before step 3" column | | | | |
-| 3 | A success message is shown (for example "Purchased: Wooden desk") | | | | |
-| 4 | The request is rejected with an error | | | | |
-| 5 | The card shows Not enough points | | | | |
-| 6 | The card shows Tier 3 required, although C has 950 points | | | | |
-| 7 | Exactly one request succeeds | | | | |
-| 8 | Exactly one request succeeds, because together they cost 200 points | | | | |
-| 9 | Both requests are rejected with an error | | | | |
-| 10 | The request is rejected; no test account changes | | | | |
+| 1 | 8 items with name, cost, and tier; 5 furniture and 3 clothing items | 8 items; Furniture shows 5, Clothing shows 3; top bar 500 pts, Tier 2; tier bar 500 / 1000 to Tier 3 | Pass | `test-results/at3/evidence/at3-step1-*.png` | |
+| 2 | The cards match the "Before step 3" column | 8 of 8 cards as expected | Pass | `at3-step1-store-all.png` | |
+| 3 | A success message is shown (for example "Purchased: Wooden desk") | "Purchased: Wooden desk, -300 pts"; top bar 200 pts, Tier 2; desk Owned, Armchair Not enough points; SQL 200 / 500, one inventory row | Pass | `at3-step3-after-purchase.png`, `at3-run.log` | |
+| 4 | The request is rejected with an error | `409 ALREADY_OWNED`; SQL still 200 points and one row | Pass | `at3-run.log` | |
+| 5 | The card shows Not enough points | Card Not enough points; direct request `409 NOT_ENOUGH_POINTS`; B unchanged (100 / 500, no items) | Pass | `at3-step5-buyer-b.png`, `at3-run.log` | |
+| 6 | The card shows Tier 3 required, although C has 950 points | Card Tier 3 required; direct request `403 TIER_LOCKED`; C unchanged (950 / 950, no items) | Pass | `at3-step6-buyer-c.png`, `at3-run.log` | |
+| 7 | Exactly one request succeeds | One `200`, one `409 ALREADY_OWNED`; D 30 / 150, one Bookshelf row | Pass | `at3-run.log` | |
+| 8 | Exactly one request succeeds, because together they cost 200 points | Bookshelf `200`, Floor lamp `409 NOT_ENOUGH_POINTS`; E 30 / 150, one row | Pass | `at3-run.log` | |
+| 9 | Both requests are rejected with an error | `9999` gives `404 ITEM_NOT_FOUND`, `"1 OR 1=1"` gives `400 INVALID_ITEM_ID`; A unchanged; `items` has 8 rows | Pass | `at3-run.log` | |
+| 10 | The request is rejected; no test account changes | `401 UNAUTHORIZED`; all test accounts and inventory rows unchanged | Pass | `at3-run.log` | |
+
+**Notes**
+- **Criteria:** AC-3.1 to AC-3.9 passed, and AC-4.5 (spending does not lower the tier) in step 3.
+- **Server-side rules:** steps 4 to 10 send requests directly, without the client's disabled buttons; the server rejected each one and no rejected request changed any data. Simultaneous requests (steps 7, 8) are serialized by the row lock (`SELECT ... FOR UPDATE`) in `PgStoreRepository`.
+- **Browser check (NFR-7):** Chrome at 1280, 1440, and 1920 px without horizontal scrolling; Safari, Firefox, and Edge are planned for P5 (`AT-3-Store.md`, Section 6).
+- **Issues:** no step failed. Two minor issues were found (AT3-I2, AT3-I3 in Section 6).
+- **Environment:** the run used a local build, not the demo deployment (`AT-3-Store.md`, issue AT3-I4).
 
 ### 4.4 AT-4: Calculate Points & Unlock Tiers
 
@@ -185,6 +195,9 @@ Every Fail in Section 4 gets one row. Write failures honestly; a clear cause and
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | I-1 | | | | | | |
 | I-AT4-1 | AT-4 / 2 | Minor | The result of a session under 15 active minutes shows "+0 pts" without the note that at least 15 active minutes are needed | The note is not implemented in `client/src/components/StudyTimerPanel.tsx`; the server result is correct (0 points, balances unchanged, session saved) | Show "At least 15 active minutes are needed to earn points." when `earnedPoints` is 0 and `activeDurationSec` is below 900, then repeat AT-4 step 2 | To be opened |
+| AT3-I2 | AT-3 / 1 | Minor | Every furniture card shows the same chair icon and every clothing card the same shirt icon | One icon per item type in `StorePage.tsx` | One image or icon per item | To be opened |
+| AT3-I3 | AT-3 (browser check) | Minor | The browser console shows `404 Not Found` for `/favicon.ico` | No favicon in `client/` | Add a favicon to `client/public/` and link it in `client/index.html` | To be opened |
+| SCR-I1 | AT-2 / 2 | Minor | After Start without a seat, "Please take a seat in the library first." stays visible after the user takes a seat | The error of `StudyTimerPanel.tsx` is cleared only at the next timer action | Clear the error when the user's seat in `room:state` changes from empty to a seat | To be opened |
 
 ## 7. Analysis
 
@@ -208,3 +221,7 @@ Every Fail in Section 4 gets one row. Write failures honestly; a clear cause and
 | AT-4 SQL outputs | `evidence/sql-at4.txt` | steps 4 and 6, with the screenshots `at4-step4-users.jpg`, `at4-step4-sessions.jpg`, `at4-step6-sql.png` |
 | AT-4 server log | `evidence/server-at4.log` | server log of the test day; the AT-4 account is user 32 |
 | AT-4 screenshots | `evidence/at4-step0-start.jpg` to `evidence/at4-step7-npm-test.jpg` | one or two per step |
+| AT-3 run output, SQL, and curl | `test-results/at3/evidence/at3-run.log`, `at3-results.json` | every step with its request, answer, and SQL check |
+| AT-3 server log and `npm test` | `test-results/at3/evidence/server.log`, `npm-test.log` | commit `a229f05` |
+| AT-3 screenshots and browser check | `test-results/at3/evidence/at3-step*.png`, `nfr7-chrome*.png` | Figures 1 to 6 of `AT-3-Store.md` |
+| Screenshots of AT-1, AT-2, AT-4 key steps | `test-results/screenshots/` | index with the step and criteria of each file in `README.md` |
