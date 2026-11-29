@@ -1,0 +1,4 @@
+Chrome 1280px: horizontal scroll=false, all 8 cards inside viewport=true, card rows=2, top bar height=62px
+Chrome 1440px: horizontal scroll=false, all 8 cards inside viewport=true, card rows=2, top bar height=62px
+Chrome 1920px: horizontal scroll=false, all 8 cards inside viewport=true, card rows=2, top bar height=62px
+console errors: 1280: Failed to load resource: the server responded with a status of 404 (Not Found)

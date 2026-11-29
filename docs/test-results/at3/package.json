@@ -1,0 +1,12 @@
+{
+  "name": "studyloft-acceptance-at3",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Automated run of acceptance test AT-3 (Use Case 3: Buy Items in Virtual Store)",
+  "scripts": {
+    "at3": "node run-at3.js"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}

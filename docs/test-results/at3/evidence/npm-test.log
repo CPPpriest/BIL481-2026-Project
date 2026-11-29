@@ -1,0 +1,24 @@
+PASS tests/db/storeRepository.db.test.ts
+PASS tests/db/sessionRepository.db.test.ts
+PASS tests/db/userRepository.db.test.ts
+PASS tests/routes/apiRoutes.test.ts
+PASS tests/library/librarySockets.test.ts
+PASS tests/timer/studyTimer.test.ts
+PASS tests/app.test.ts
+PASS tests/library/libraryRoom.test.ts
+PASS tests/db/storeRepository.test.ts
+PASS tests/store/storeService.test.ts
+PASS tests/db/sessionRepository.test.ts
+PASS tests/db/userRepository.test.ts
+PASS tests/store/store.test.ts
+PASS tests/auth/authService.test.ts
+PASS tests/auth/passwordHasher.test.ts
+PASS tests/points/points.test.ts
+PASS tests/auth/tokenService.test.ts
+PASS tests/auth/registrationRules.test.ts
+
+Test Suites: 18 passed, 18 total
+Tests:       179 passed, 179 total
+Snapshots:   0 total
+Time:        2.91 s, estimated 7 s
+Ran all test suites.

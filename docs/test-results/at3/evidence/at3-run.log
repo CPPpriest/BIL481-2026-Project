@@ -1,0 +1,142 @@
+AT-3 run 2026-11-29T11:14:56.796Z | commit a229f05 | http://localhost:3000 | Chrome Chrome/153.0.8010.12
+
+== Preconditions: accounts (B.1), balances (B.2), item ids (B.3)
+POST /api/auth/register atest_buyer_a -> 201
+POST /api/auth/register atest_buyer_b -> 201
+POST /api/auth/register atest_buyer_c -> 201
+POST /api/auth/register atest_buyer_d -> 201
+POST /api/auth/register atest_buyer_e -> 201
+$ psql: B.2 balances
+UPDATE 1
+UPDATE 1
+UPDATE 1
+UPDATE 2
+$ psql: B.3 catalogue
+ item_id |    name     | item_type | cost | tier 
+---------+-------------+-----------+------+------
+       1 | Floor lamp  | furniture |   80 |    1
+       2 | Bookshelf   | furniture |  120 |    1
+       3 | Wooden desk | furniture |  300 |    2
+       4 | Armchair    | furniture |  450 |    2
+       5 | Grand piano | furniture | 3000 |    4
+       6 | Hoodie      | clothing  |   60 |    1
+       7 | Sneakers    | clothing  |  200 |    2
+       8 | Winter coat | clothing  |  900 |    3
+(8 rows)
+$ psql: B.3 balances before
+   username    | points | lifetime_points 
+---------------+--------+-----------------
+ atest_buyer_a |    500 |             500
+ atest_buyer_b |    100 |             500
+ atest_buyer_c |    950 |             950
+ atest_buyer_d |    150 |             150
+ atest_buyer_e |    150 |             150
+(5 rows)
+
+== Step 1: A opens the store and uses the filters
+All=8, Furniture=5, Clothing=3; top bar: 500 pts, Tier 2; tier bar: Tier 2 500 / 1000 lifetime pts to Tier 3
+>>> STEP 1: PASS - 8 items; 5 furniture, 3 clothing; top bar "500 pts, Tier 2"; tier bar "Tier 2 500 / 1000 lifetime pts to Tier 3"
+
+== Step 2: A checks every item card
+  Floor lamp   80 pts    Tier 1  -> Buy  (expected Buy)
+  Bookshelf    120 pts   Tier 1  -> Buy  (expected Buy)
+  Wooden desk  300 pts   Tier 2  -> Buy  (expected Buy)
+  Armchair     450 pts   Tier 2  -> Buy  (expected Buy)
+  Grand piano  3000 pts  Tier 4  -> Tier 4 required  (expected Tier 4 required)
+  Hoodie       60 pts    Tier 1  -> Buy  (expected Buy)
+  Sneakers     200 pts   Tier 2  -> Buy  (expected Buy)
+  Winter coat  900 pts   Tier 3  -> Tier 3 required  (expected Tier 3 required)
+>>> STEP 2: PASS - 8/8 cards as expected
+
+== Step 3: A buys the Wooden desk
+  Floor lamp   -> Buy  (expected Buy)
+  Bookshelf    -> Buy  (expected Buy)
+  Wooden desk  -> Owned  (expected Owned)
+  Armchair     -> Not enough points  (expected Not enough points)
+  Grand piano  -> Tier 4 required  (expected Tier 4 required)
+  Hoodie       -> Buy  (expected Buy)
+  Sneakers     -> Buy  (expected Buy)
+  Winter coat  -> Tier 3 required  (expected Tier 3 required)
+Notice: "Purchased: Wooden desk-300 pts. Added to your inventory."; top bar: 200 pts, Tier 2
+$ psql: B.3 A after purchase
+   username    | points | lifetime_points 
+---------------+--------+-----------------
+ atest_buyer_a |    200 |             500
+(1 row)
+$ psql: B.3 A inventory
+   username    |    name     |          acquired_at          
+---------------+-------------+-------------------------------
+ atest_buyer_a | Wooden desk | 2026-11-29 14:14:59.576346+03
+(1 row)
+>>> STEP 3: PASS - "Purchased: Wooden desk-300 pts. Added to your inventory."; top bar "200 pts, Tier 2"; 8/8 cards as expected; SQL 200/500, inventory: Wooden desk
+
+== Step 4: direct purchase request for the Wooden desk as A
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 3}'
+{"error":"ALREADY_OWNED"} HTTP 409
+>>> STEP 4: PASS - {"error":"ALREADY_OWNED"} HTTP 409; SQL 200/500, rows 1
+
+== Step 5: B checks the Wooden desk card and sends a direct request
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 3}'
+{"error":"NOT_ENOUGH_POINTS"} HTTP 409
+Card: Not enough points; SQL 100/500, owns -
+>>> STEP 5: PASS - card "Not enough points"; {"error":"NOT_ENOUGH_POINTS"} HTTP 409; SQL 100/500, owns -
+
+== Step 6: C checks the Winter coat card and sends a direct request
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 8}'
+{"error":"TIER_LOCKED"} HTTP 403
+Card: Tier 3 required; SQL 950/950, owns -
+>>> STEP 6: PASS - card "Tier 3 required"; {"error":"TIER_LOCKED"} HTTP 403; SQL 950/950, owns -
+
+== Step 7: two simultaneous purchase requests for the Bookshelf as D
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 2}' & curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 2}' & wait
+{"newBalance":30,"inventory":[{"id":2,"name":"Bookshelf","cost":120,"tier":1,"type":"furniture","gridWidth":2,"gridHeight":1}]} HTTP 200
+{"error":"ALREADY_OWNED"} HTTP 409
+$ psql: B.3 D
+   username    | points | lifetime_points | items 
+---------------+--------+-----------------+-------
+ atest_buyer_d |     30 |             150 |     1
+(1 row)
+>>> STEP 7: PASS - 1 of 2 succeeded; SQL 30/150, owns Bookshelf (1 row)
+
+== Step 8: Floor lamp and Bookshelf at the same time as E
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 1}' & curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 2}' & wait
+{"newBalance":30,"inventory":[{"id":2,"name":"Bookshelf","cost":120,"tier":1,"type":"furniture","gridWidth":2,"gridHeight":1}]} HTTP 200
+{"error":"NOT_ENOUGH_POINTS"} HTTP 409
+$ psql: B.3 E
+   username    | points | lifetime_points | items 
+---------------+--------+-----------------+-------
+ atest_buyer_e |     30 |             150 |     1
+(1 row)
+>>> STEP 8: PASS - 1 of 2 succeeded; SQL 30/150, owns Bookshelf
+
+== Step 9: invalid item ids as A
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": 9999}'
+{"error":"ITEM_NOT_FOUND"} HTTP 404
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Authorization: Bearer eyJhbGciOiJIU…' -H 'Content-Type: application/json' --data '{"itemId": "1 OR 1=1"}'
+{"error":"INVALID_ITEM_ID"} HTTP 400
+>>> STEP 9: PASS - 9999 -> {"error":"ITEM_NOT_FOUND"} HTTP 404; "1 OR 1=1" -> {"error":"INVALID_ITEM_ID"} HTTP 400; SQL A 200/500, rows 1; items 8
+
+== Step 10: purchase request for the Hoodie without login
+$ curl -s -w ' HTTP %{http_code}\n' -X POST http://localhost:3000/api/store/buy -H 'Content-Type: application/json' --data '{"itemId": 6}'
+{"error":"UNAUTHORIZED"} HTTP 401
+>>> STEP 10: PASS - {"error":"UNAUTHORIZED"} HTTP 401; accounts unchanged; inventory rows 3 -> 3
+
+== Final state (B.3)
+$ psql: balances
+   username    | points | lifetime_points 
+---------------+--------+-----------------
+ atest_buyer_a |    200 |             500
+ atest_buyer_b |    100 |             500
+ atest_buyer_c |    950 |             950
+ atest_buyer_d |     30 |             150
+ atest_buyer_e |     30 |             150
+(5 rows)
+$ psql: inventory
+   username    |    name     |          acquired_at          
+---------------+-------------+-------------------------------
+ atest_buyer_a | Wooden desk | 2026-11-29 14:14:59.576346+03
+ atest_buyer_d | Bookshelf   | 2026-11-29 14:15:03.409766+03
+ atest_buyer_e | Bookshelf   | 2026-11-29 14:15:03.609076+03
+(3 rows)
+
+RESULT: 10/10 steps passed
