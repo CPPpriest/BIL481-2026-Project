@@ -1,0 +1,76 @@
+{
+  "commit": "a229f05",
+  "date": "2026-11-29T11:15:04.246Z",
+  "results": [
+    {
+      "step": 1,
+      "expected": "8 items; 5 furniture, 3 clothing; 500 pts, Tier 2; 500 / 1000 to Tier 3",
+      "observed": "8 items; 5 furniture, 3 clothing; top bar \"500 pts, Tier 2\"; tier bar \"Tier 2 500 / 1000 lifetime pts to Tier 3\"",
+      "pass": true,
+      "evidence": "at3-step1-*.png"
+    },
+    {
+      "step": 2,
+      "expected": "Cards match the \"Before step 3\" column",
+      "observed": "8/8 cards as expected",
+      "pass": true,
+      "evidence": "at3-step1-store-all.png"
+    },
+    {
+      "step": 3,
+      "expected": "Success message; 200 pts, Tier 2; cards as \"After step 3\"; SQL 200/500, one Wooden desk row",
+      "observed": "\"Purchased: Wooden desk-300 pts. Added to your inventory.\"; top bar \"200 pts, Tier 2\"; 8/8 cards as expected; SQL 200/500, inventory: Wooden desk",
+      "pass": true,
+      "evidence": "at3-step3-after-purchase.png, SQL"
+    },
+    {
+      "step": 4,
+      "expected": "Rejected; still 200 points and one Wooden desk row",
+      "observed": "{\"error\":\"ALREADY_OWNED\"} HTTP 409; SQL 200/500, rows 1",
+      "pass": true,
+      "evidence": "curl, SQL"
+    },
+    {
+      "step": 5,
+      "expected": "Card \"Not enough points\"; rejected; B 100/500, owns nothing",
+      "observed": "card \"Not enough points\"; {\"error\":\"NOT_ENOUGH_POINTS\"} HTTP 409; SQL 100/500, owns -",
+      "pass": true,
+      "evidence": "at3-step5-buyer-b.png, curl, SQL"
+    },
+    {
+      "step": 6,
+      "expected": "Card \"Tier 3 required\"; rejected with 403; C 950/950, owns nothing",
+      "observed": "card \"Tier 3 required\"; {\"error\":\"TIER_LOCKED\"} HTTP 403; SQL 950/950, owns -",
+      "pass": true,
+      "evidence": "at3-step6-buyer-c.png, curl, SQL"
+    },
+    {
+      "step": 7,
+      "expected": "Exactly one succeeds; D 30/150, exactly one Bookshelf row",
+      "observed": "1 of 2 succeeded; SQL 30/150, owns Bookshelf (1 row)",
+      "pass": true,
+      "evidence": "curl, SQL"
+    },
+    {
+      "step": 8,
+      "expected": "Exactly one succeeds; E 70 or 30 points (never < 0), one row",
+      "observed": "1 of 2 succeeded; SQL 30/150, owns Bookshelf",
+      "pass": true,
+      "evidence": "curl, SQL"
+    },
+    {
+      "step": 9,
+      "expected": "Both rejected; A unchanged (200, one row); items still 8",
+      "observed": "9999 -> {\"error\":\"ITEM_NOT_FOUND\"} HTTP 404; \"1 OR 1=1\" -> {\"error\":\"INVALID_ITEM_ID\"} HTTP 400; SQL A 200/500, rows 1; items 8",
+      "pass": true,
+      "evidence": "curl, SQL"
+    },
+    {
+      "step": 10,
+      "expected": "Rejected; no test account changes",
+      "observed": "{\"error\":\"UNAUTHORIZED\"} HTTP 401; accounts unchanged; inventory rows 3 -> 3",
+      "pass": true,
+      "evidence": "curl, SQL"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+[db] connected, store has 8 items
+[server] StudyLoft listening on http://localhost:3000
+[server] serving the client from <repo>/client/dist
+[api] POST /api/auth/register 201 99ms
+[api] POST /api/auth/register 201 80ms
+[api] POST /api/auth/register 201 81ms
+[api] POST /api/auth/register 201 80ms
+[api] POST /api/auth/register 201 78ms
+[api] POST /api/auth/login 200 80ms
+[api] POST /api/auth/login 200 77ms
+[api] POST /api/auth/login 200 85ms
+[api] POST /api/auth/login 200 79ms
+[api] POST /api/auth/login 200 86ms
+[api] POST /api/auth/login 200 83ms
+[socket] connected user=1
+[api] GET /api/store/items 200 5ms
+[api] GET /api/inventory 200 4ms
+[api] POST /api/store/buy 200 11ms
+[socket] disconnected user=1 reason=transport close
+[api] POST /api/store/buy 409 7ms
+[api] POST /api/auth/login 200 81ms
+[socket] connected user=2
+[api] GET /api/store/items 200 5ms
+[api] GET /api/inventory 200 9ms
+[socket] disconnected user=2 reason=transport close
+[api] POST /api/store/buy 409 6ms
+[api] POST /api/auth/login 200 80ms
+[socket] connected user=3
+[api] GET /api/store/items 200 5ms
+[api] GET /api/inventory 200 2ms
+[socket] disconnected user=3 reason=transport error
+[api] POST /api/store/buy 403 11ms
+[api] POST /api/store/buy 200 3ms
+[api] POST /api/store/buy 409 5ms
+[api] POST /api/store/buy 200 4ms
+[api] POST /api/store/buy 409 4ms
+[api] POST /api/store/buy 404 4ms
+[api] POST /api/store/buy 400 1ms
+[api] POST /api/store/buy 401 0ms
+[server] SIGTERM received, shutting down
