@@ -1,0 +1,194 @@
+# Test Results Report
+
+**BIL 481 Software Engineering - Project Assignment 3 (Fall 2026)**  
+**Group:** DİNÇ  
+**Version 0.1 (draft) · 29/11/2026**
+
+## Contributors
+- Çınar Aktaş (QA lead, report integration, analysis)
+- Delfin Kütükcü
+- Işıkalp Karakaş
+- Nadide Zeynep Dedeoğlu
+- Nildeniz Efe
+
+## Table of Contents
+1. [Task Matrix (Contribution Table)](#task-matrix-contribution-table)
+2. [Change Record](#change-record)
+3. [1. Introduction](#1-introduction)
+4. [2. Test Environment](#2-test-environment)
+5. [3. Summary of Results](#3-summary-of-results)
+6. [4. Detailed Results](#4-detailed-results)
+7. [5. Timing Results](#5-timing-results)
+8. [6. Issues Found](#6-issues-found)
+9. [7. Analysis](#7-analysis)
+10. [8. Logs and Outputs](#8-logs-and-outputs)
+
+## Task Matrix (Contribution Table)
+
+| Document Section | Responsible Team Member(s) | Contribution |
+| :--- | :--- | :--- |
+| 1. Introduction, 2. Test Environment | Çınar Aktaş | Purpose, scope, test environment and tested commit |
+| 3. Summary of Results | Çınar Aktaş | Pass/Fail summary of the four acceptance tests |
+| 4.1 AT-1 Interact in Library | Delfin Kütükcü | Step results, evidence, issues of AT-1 |
+| 4.2 AT-2 Manage Study Timer | Nadide Zeynep Dedeoğlu | Step results, evidence, issues of AT-2 |
+| 4.3 AT-3 Buy Items in Virtual Store | Nildeniz Efe | Step results, evidence (screenshots, browser check), issues of AT-3 |
+| 4.4 AT-4 Calculate Points & Unlock Tiers | Işıkalp Karakaş | Step results, evidence, issues of AT-4 |
+| 5. Timing Results | Delfin Kütükcü, Nadide Zeynep Dedeoğlu, Işıkalp Karakaş | Timing samples (AT-1) and lap times (AT-2, AT-4) |
+| 6. Issues Found | Çınar Aktaş | Collected issues with cause and proposed solution |
+| 7. Analysis | Çınar Aktaş | Overall analysis as QA lead |
+| 8. Logs and Outputs | Çınar Aktaş | `npm test` output, server log, SQL outputs |
+
+## Change Record
+
+| Version | Date | Updated Section | Description of Changes | Updated By |
+| :--- | :--- | :--- | :--- | :--- |
+| 0.1 | 29/11/2026 | Initial Document | Report structure with the steps of AT-1 to AT-4 from the Acceptance Tests and Criteria document | Çınar Aktaş |
+
+---
+
+## 1. Introduction
+
+This report gives the results of the four acceptance tests AT-1 to AT-4 defined in [Acceptance-Tests-and-Criteria.md](Acceptance-Tests-and-Criteria.md). The tests were run on the demo build (`main` branch). For each test, every step is recorded as Pass or Fail with its evidence. A step that does not work is reported as Fail, with its cause and a plan to fix it; failed steps are not hidden.
+
+## 2. Test Environment
+
+| Item | Value |
+| :--- | :--- |
+| Tested commit (hash of `main`) | TODO |
+| Date and time of the test run | TODO |
+| Server | Node.js TODO, started with `npm start` (see [Deployment Plan](Deployment-Plan.md)) |
+| Database | PostgreSQL TODO, created with `npm run db:init` and `npm run db:seed` (8 store items) |
+| Browser | Google Chrome TODO, desktop screen of at least 1280 px |
+| Unit and integration tests | `npm test` on the tested commit (output in Section 8) |
+
+## 3. Summary of Results
+
+| Test | Scenario | Tester | Steps passed | Result | Issues |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| AT-1 | Interact in Library | Delfin Kütükcü | TODO / 15 | TODO (Pass / Fail) | TODO |
+| AT-2 | Manage Study Timer | Nadide Zeynep Dedeoğlu | TODO / 12 | TODO (Pass / Fail) | TODO |
+| AT-3 | Buy Items in Virtual Store | Nildeniz Efe | TODO / 10 | TODO (Pass / Fail) | TODO |
+| AT-4 | Calculate Points & Unlock Tiers | Işıkalp Karakaş | TODO / 7 | TODO (Pass / Fail) | TODO |
+
+A test is Pass only if all of its steps pass.
+
+## 4. Detailed Results
+
+How to fill: write what you saw in *Observed result*, then `Pass` or `Fail`, and name the evidence file (for example `evidence/at3-step3.png`). If a step fails, add a row to Section 6 and write its ID in *Issue*. The full steps, test data, and SQL checks are in the Acceptance Tests document (Section 4 and Appendix B).
+
+
+### 4.1 AT-1: Interact in Library
+
+**Tester:** Delfin Kütükcü · **Code owner:** Delfin Kütükcü · **Date:** TODO · **Result:** TODO
+
+| Step | Expected result (short) | Observed result | Pass / Fail | Evidence | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | The library cannot be joined (for example, the login page is shown) | | | | |
+| 2 | Each client shows six tables with four seats each | | | | |
+| 3 | A's avatar appears on that seat with the status AVAILABLE on all three clients, and the seat is occupied | | | | |
+| 4 | B's avatar appears there with AVAILABLE on all clients; A and B see each other at adjacent tables | | | | |
+| 5 | C cannot take it: the seat cannot be selected, or C is told that it is not available | | | | |
+| 6 | C's avatar appears with AVAILABLE on all clients | | | | |
+| 7 | A's status changes to STUDYING on B and C | | | | |
+| 8 | A's status changes to IDLE (PAUSED) on B and C | | | | |
+| 9 | Both appear as chat bubbles above A's avatar on B and C | | | | |
+| 10 | It appears above B's avatar on A and C | | | | |
+| 11 | The message is not sent: the input stops at 140 characters, or an error is shown | | | | |
+| 12 | A and B see the text exactly as typed; no dialog opens and no script runs | | | | |
+| 13 | No voice or video controls exist, and the browser never asks for microphone or camera access | | | | |
+| 14 | C's seat becomes empty and C's avatar disappears on A and B | | | | |
+| 15 | Every sample is 200 ms or less | | | | |
+
+### 4.2 AT-2: Manage Study Timer
+
+**Tester:** Nadide Zeynep Dedeoğlu · **Code owner:** Nadide Zeynep Dedeoğlu · **Date:** TODO · **Result:** TODO
+
+| Step | Expected result (short) | Observed result | Pass / Fail | Evidence | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | The timer cannot be started (Start is not available, or T is asked to take a seat first) | | | | |
+| 2 | The timer is Idle and offers only Start | | | | |
+| 3 | The timer is Running and offers only Pause and Finish | | | | |
+| 4 | Within 1 s, O sees T as IDLE (PAUSED) | | | | |
+| 5 | Without any click, T's timer is Running again, and O sees STUDYING | | | | |
+| 6 | The timer is Paused and offers only Resume and Finish | | | | |
+| 7 | The timer is still Paused; it does not continue on its own | | | | |
+| 8 | The timer is Running; O sees STUDYING | | | | |
+| 9 | A result dialog shows an active time of 16 min and +80 points | | | | |
+| 10 | No frame contains a duration or a point value | | | | |
+| 11 | One row: `active_duration_sec` equals the active time from the laps ± 2 s (planned 960 s), `paused_count` = 1, `points_earned` = 80 | | | | |
+| 12 | The timer unit tests (state transitions, active duration, pause count) run and pass | | | | |
+
+### 4.3 AT-3: Buy Items in Virtual Store
+
+**Tester:** Nildeniz Efe · **Code owner:** Çınar Aktaş (code), Nildeniz Efe (tester) · **Date:** TODO · **Result:** TODO
+
+| Step | Expected result (short) | Observed result | Pass / Fail | Evidence | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | 8 items with name, cost, and tier; 5 furniture and 3 clothing items | | | | |
+| 2 | The cards match the "Before step 3" column | | | | |
+| 3 | A success message is shown (for example "Purchased: Wooden desk") | | | | |
+| 4 | The request is rejected with an error | | | | |
+| 5 | The card shows Not enough points | | | | |
+| 6 | The card shows Tier 3 required, although C has 950 points | | | | |
+| 7 | Exactly one request succeeds | | | | |
+| 8 | Exactly one request succeeds, because together they cost 200 points | | | | |
+| 9 | Both requests are rejected with an error | | | | |
+| 10 | The request is rejected; no test account changes | | | | |
+
+### 4.4 AT-4: Calculate Points & Unlock Tiers
+
+**Tester:** Işıkalp Karakaş · **Code owner:** Işıkalp Karakaş · **Date:** TODO · **Result:** TODO
+
+| Step | Expected result (short) | Observed result | Pass / Fail | Evidence | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | The result shows an active time of 30 min and +150 points, without a tier message | | | | |
+| 2 | The result shows an active time of 14 min and +0 points, with a note that at least 15 active minutes are needed | | | | |
+| 3 | The result shows an active time of 15 min, +75 points, and "Tier 2 unlocked". Top bar: 225 points, Tier 2 | | | | |
+| 4 | `users`: 225 points and 225 lifetime points | | | | |
+| 5 | The tier bar shows Tier 2 and 225 / 1000 lifetime points to Tier 3 | | | | |
+| 6 | Top bar: 25 points and Tier 2 | | | | |
+| 7 | `tests/points/points.test.ts` passes and contains the TC-04 cases (14 min 59 s gives 0 points, 27 min 45 s gives 135 points, 30 min gives 150 points) and the tier thresholds | | | | |
+
+## 5. Timing Results
+
+Method and tables are in Appendix C of the Acceptance Tests document. Copy the results here.
+
+**AT-1 timing samples** (limit: 200 ms for every sample, AC-1.9)
+
+| Sample | Step | Sent by, time | Received by, time | Latency (ms) |
+| :--- | :--- | :--- | :--- | ---: |
+| 1 | 3 | | | |
+
+**AT-2 and AT-4 lap times**
+
+| Test | Session | Action | Planned time | Lap time |
+| :--- | :--- | :--- | :--- | :--- |
+| AT-2 | 1 | Tab hidden | 6:00 | |
+
+## 6. Issues Found
+
+Every Fail in Section 4 gets one row. Write failures honestly; a clear cause and fix plan is better than a hidden failure.
+
+| ID | Test / step | Severity (QA Plan labels) | What happened | Cause | Proposed solution | GitHub Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| I-1 | | | | | | |
+
+## 7. Analysis
+
+*Written by the QA lead after all results are in. Short points are enough.*
+
+- **Overall result:** how many of the 4 tests and how many of the 44 steps passed.
+- **What works well:** for example, the Observer, State, Factory, and Strategy parts that passed their tests.
+- **What does not work:** each failed step in one line, with its cause (not implemented yet, bug, test setup).
+- **Risks for the demo:** which failed or untested parts can break the demo and how we will avoid them.
+- **Plan:** what is fixed next and who owns it (P5 Testing and Stabilization, 06/12/2026 to 16/12/2026).
+
+## 8. Logs and Outputs
+
+| Item | File | Notes |
+| :--- | :--- | :--- |
+| `npm test` output of the tested commit | `evidence/npm-test.txt` | number of tests passed and failed |
+| Server log of the test period | `evidence/server.log` | |
+| SQL outputs (Appendix B.3 queries) | `evidence/sql-at3.txt`, `evidence/sql-at4.txt` | |
+| Screenshots | `evidence/at<N>-step<M>.png` | one per important step |
+| WebSocket frames (AT-1, AT-2) | `evidence/ws-at1.png`, `evidence/ws-at2.png` | |
