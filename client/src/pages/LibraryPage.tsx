@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useSession } from '../auth/AuthContext';
+import { ChatPanel } from '../components/ChatPanel';
 import { SeatGrid } from '../components/SeatGrid';
 import { StudyTimerPanel } from '../components/StudyTimerPanel';
 import { SEAT_ERROR_MESSAGES } from '../library/layout';
@@ -63,11 +64,7 @@ export function LibraryPage() {
 
       <aside className="library-side">
         <StudyTimerPanel />
-        {/* Chat panel (FR-5, task of Nildeniz): replace this placeholder with <ChatPanel />. */}
-        <section className="chat-slot" aria-label="Chat">
-          <h2>Chat (text and emoji only)</h2>
-          <p className="muted">The chat panel is added here.</p>
-        </section>
+          <ChatPanel />
       </aside>
     </div>
   );
