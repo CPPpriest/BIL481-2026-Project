@@ -1,0 +1,60 @@
+# Server log of the AT-4 test day (29/11/2026), StudyLoft server started with npm run dev at about 14:27
+# Server code identical to commit 6a634ad (built at 6ecc22d; git diff 6ecc22d 6a634ad -- server is empty).
+# The AT-4 account atest_scholar is user 32: from the line 'POST /api/auth/register 201' before 'connected user=32'.
+# Timer events (timer:start, timer:finish) are not written to this log; the server logs REST requests and socket connections only.
+
+[db] connected, store has 8 items
+[server] StudyLoft listening on http://localhost:3000
+[server] serving the client from /Users/isikalpkarakas/Desktop/BIL481-2026-Project/client/dist
+[api] POST /api/auth/register 201 139ms
+[api] POST /api/auth/login 200 95ms
+[socket] connected user=29
+[api] GET /api/store/items 200 39ms
+[api] GET /api/inventory 200 38ms
+[api] GET /api/store/items 304 3ms
+[api] GET /api/inventory 304 3ms
+[socket] disconnected user=29 reason=client namespace disconnect
+[api] POST /api/auth/logout 204 2ms
+[api] POST /api/auth/login 200 128ms
+[socket] connected user=29
+[api] GET /api/inventory 304 2ms
+[api] GET /api/inventory 304 1ms
+[api] GET /api/store/items 304 28ms
+[api] GET /api/store/items 304 1ms
+[socket] disconnected user=29 reason=client namespace disconnect
+[api] POST /api/auth/logout 204 1ms
+[api] POST /api/auth/login 200 122ms
+[api] GET /api/inventory 304 2ms
+[socket] connected user=29
+[api] GET /api/inventory 304 1ms
+[api] GET /api/store/items 304 25ms
+[api] GET /api/store/items 304 1ms
+[api] POST /api/store/buy 200 44ms
+[api] POST /api/store/buy 200 35ms
+[socket] disconnected user=29 reason=transport close
+[socket] connected user=29
+[api] POST /api/auth/register 409 131ms
+[api] POST /api/auth/register 201 129ms
+[api] POST /api/auth/login 200 91ms
+[socket] connected user=31
+[socket] disconnected user=31 reason=transport close
+[socket] disconnected user=29 reason=transport close
+[socket] connected user=29
+[socket] disconnected user=29 reason=transport close
+[socket] connected user=29
+[socket] disconnected user=29 reason=transport close
+[socket] connected user=29
+[api] POST /api/auth/logout 204 1ms
+[socket] disconnected user=29 reason=client namespace disconnect
+[api] POST /api/auth/register 201 127ms
+[api] POST /api/auth/login 200 91ms
+[socket] connected user=32
+[api] GET /api/store/items 304 34ms
+[api] GET /api/inventory 304 37ms
+[api] GET /api/store/items 304 2ms
+[api] GET /api/inventory 304 2ms
+[api] GET /api/store/items 304 42ms
+[api] GET /api/inventory 304 42ms
+[api] GET /api/store/items 304 2ms
+[api] GET /api/inventory 304 2ms
+[api] POST /api/store/buy 200 8ms
