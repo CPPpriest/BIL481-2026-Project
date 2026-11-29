@@ -11,9 +11,9 @@ import { SocketUser } from './socketAuth';
 
 export interface TimerHandlerDeps {
   room: LibraryRoom;
+  users: UserRepository;
+  sessions: SessionRepository;
   pointService?: PointService;
-  users?: UserRepository;
-  sessions?: SessionRepository;
   nowMs?: () => number;
 }
 
@@ -25,6 +25,11 @@ function statusForTimer(state: TimerSnapshot['state']): AvatarStatus {
   return 'AVAILABLE';
 }
 
+/**
+ * Use Case 2 WebSocket olayları (FR-6, FR-7, FR-8, FR-15, FR-16, AC-2.8, Design Document 2.3 & 3.2):
+ *   client -> server: timer:start, timer:pause, timer:resume, timer:autoPause, timer:finish
+ *   server -> client: timer:state, session:result ve room:state
+ */
 export function registerTimerHandlers(io: Server, deps: TimerHandlerDeps): Map<number, StudyTimer> {
   const timers = new Map<number, StudyTimer>();
   const pointService = deps.pointService ?? new PointService();
@@ -42,7 +47,7 @@ export function registerTimerHandlers(io: Server, deps: TimerHandlerDeps): Map<n
     const { user } = socket.data as SocketUser;
     const timer = getOrCreateTimer(user.userId);
 
-    //bağlantı kurulduğunda veya yeniden bağlanıldığında mevcut sayaç durumunu gönder
+    // Bağlantı kurulduğunda veya yeniden bağlanıldığında mevcut sayaç durumunu gönder (FR-15)
     socket.emit('timer:state', timer.getSnapshot());
 
     const isSeated = (): boolean => {
@@ -90,26 +95,38 @@ export function registerTimerHandlers(io: Server, deps: TimerHandlerDeps): Map<n
         return;
       }
 
-      const record = deps.users ? await deps.users.findById(user.userId) : null;
-      const domainUser = new User(
-        user.userId,
-        record?.points ?? 0,
-        record?.lifetimePoints ?? 0,
-      );
-      const earnedToday = deps.sessions ? await deps.sessions.pointsEarnedToday(user.userId) : 0;
-      const pointResult = pointService.awardPoints(domainUser, session, earnedToday);
-
-      if (deps.sessions) {
+      try {
+        const record = await deps.users.findById(user.userId);
+        const domainUser = new User(
+          user.userId,
+          record?.points ?? 0,
+          record?.lifetimePoints ?? 0,
+        );
+        const earnedToday = await deps.sessions.pointsEarnedToday(user.userId);
+        const pointResult = pointService.awardPoints(domainUser, session, earnedToday);
         const saved = await deps.sessions.saveFinishedSession(session);
         pointResult.newBalance = saved.points;
-      }
 
-      syncState(ack);
-      socket.emit('session:result', {
-        ...pointResult,
-        activeDurationSec: session.activeDurationSec,
-        pausedCount: session.pausedCount,
-      });
+        // Design Document 3.2 step 6 & AC-2.8: oturum bitince koltuğu boşalt ve durumu AVAILABLE yap
+        deps.room.releaseSeat(user.userId);
+        const snapshot = timer.getSnapshot();
+        socket.emit('timer:state', snapshot);
+        if (typeof ack === 'function') {
+          ack({ ok: true, timer: snapshot });
+        }
+
+        socket.emit('session:result', {
+          ...pointResult,
+          lifetimePoints: saved.lifetimePoints,
+          activeDurationSec: session.activeDurationSec,
+          pausedCount: session.pausedCount,
+        });
+      } catch (err) {
+        console.error('Failed to finish study session:', err);
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: 'SAVE_FAILED' });
+        }
+      }
     });
   });
 

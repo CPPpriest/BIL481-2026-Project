@@ -119,6 +119,20 @@ describe('LibraryRoom seats (UC1, FR-4)', () => {
     expect(room.takeSeat(A.userId, 1)).toEqual({ ok: true });
     expect(a.states).toHaveLength(pushes);
   });
+
+  test('releaseSeat frees the seat and sets status to AVAILABLE after a finished session (AC-2.8)', () => {
+    const { room, b } = roomWithThreeUsers();
+    room.takeSeat(A.userId, 1);
+    room.setStatus(A.userId, 'STUDYING');
+    room.releaseSeat(A.userId);
+
+    expect(seatOf(b.last(), 1).occupant).toBeNull();
+    expect(b.last().users.find((u) => u.userId === A.userId)).toEqual({
+      ...A,
+      seatId: null,
+      status: 'AVAILABLE',
+    });
+  });
 });
 
 describe('LibraryRoom status and leaving (UC1, FR-3)', () => {

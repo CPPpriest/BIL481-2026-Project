@@ -13,6 +13,7 @@ export interface TimerSnapshot {
 export interface SessionResult {
   earnedPoints: number;
   newBalance: number;
+  lifetimePoints: number;
   newTier: number;
   tierUnlocked: boolean;
   activeDurationSec: number;
@@ -72,6 +73,7 @@ export function StudyTimerPanel() {
       setLastResult(result);
       updateUser({
         points: result.newBalance,
+        lifetimePoints: result.lifetimePoints,
         tier: result.newTier,
       });
     };
