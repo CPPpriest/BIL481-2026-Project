@@ -82,6 +82,18 @@ export class LibraryRoom {
     return { ok: true };
   }
 
+  /** Frees the user's seat after a finished session (Design 3.2, step 6). */
+  releaseSeat(userId: number): void {
+    const user = this.activeUsers.get(userId);
+    if (!user || user.seatId === null) {
+      return;
+    }
+    this.seats.delete(user.seatId);
+    user.seatId = null;
+    user.status = 'AVAILABLE';
+    this.notifyObservers();
+  }
+
   /**
    * Changes the avatar status (FR-3). Called by the study timer (UC2):
    * AVAILABLE when idle, STUDYING when running, IDLE (PAUSED) when paused.
