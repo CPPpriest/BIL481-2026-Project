@@ -10,6 +10,7 @@ import type { UserRepository } from './db/UserRepository';
 import { LibraryRoom } from './library/LibraryRoom';
 import { PointService } from './points/PointService';
 import { createApiRouter } from './routes/apiRouter';
+import { registerChatHandlers } from './sockets/chatHandlers';
 import { registerLibraryHandlers } from './sockets/libraryHandlers';
 import { socketAuth } from './sockets/socketAuth';
 import { registerTimerHandlers } from './sockets/timerHandlers';
@@ -83,6 +84,7 @@ export function createApp(deps: AppDependencies): StudyLoftApp {
   // Every WebSocket connection needs a valid login token (NFR-3, AC-1.11).
   io.use(socketAuth(deps.tokens));
   registerLibraryHandlers(io, room);
+  registerChatHandlers(io, room);
   registerTimerHandlers(io, {
     room,
     pointService: deps.pointService ?? new PointService(),
