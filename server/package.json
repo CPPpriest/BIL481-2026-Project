@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "test": "jest",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/index.js",
+    "dev": "npm run build && npm start",
     "db:init": "node scripts/db.js init",
     "db:seed": "node scripts/db.js seed",
     "db:reset": "node scripts/db.js reset"
