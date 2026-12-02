@@ -1,0 +1,16 @@
+project_license: LicenseRef-Proprietary
+distribution_mode: DISTRIBUTED_BINARY
+block_threshold: HIGH
+warn_threshold: MEDIUM
+typosquat_threshold: 2.0
+
+suppressions:
+  - finding_id: CVE-2024-21538
+    package_name: cross-spawn
+    expires_at: "2027-06-30"
+    reason: "Geliştirme bağımlılığı derleme çıktısına dahil edilmiyor; yükseltme planlandı."
+
+  - finding_id: LIC-INCOMPATIBLE-GPL-3.0
+    package_name: gpl-demo-pkg
+    expires_at: "2025-01-01"
+    reason: "Geçici istisna süresi doldu; alternatif kütüphaneye geçilmeli."
