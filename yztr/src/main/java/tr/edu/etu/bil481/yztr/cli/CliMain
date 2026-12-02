@@ -1,0 +1,175 @@
+package tr.edu.etu.bil481.yztr.cli;
+
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Option;
+import tr.edu.etu.bil481.yztr.cache.H2MetadataCache;
+import tr.edu.etu.bil481.yztr.core.ScanResult;
+import tr.edu.etu.bil481.yztr.diff.DiffAnalyzer;
+import tr.edu.etu.bil481.yztr.license.SpdxLicenseEngine;
+import tr.edu.etu.bil481.yztr.orchestrator.ScanOrchestrator;
+import tr.edu.etu.bil481.yztr.parser.CycloneDxParser;
+import tr.edu.etu.bil481.yztr.parser.NpmLockfileParser;
+import tr.edu.etu.bil481.yztr.parser.PyPiLockfileParser;
+import tr.edu.etu.bil481.yztr.policy.PolicyEngine;
+import tr.edu.etu.bil481.yztr.policy.PolicyEngine.PolicyConfigurationException;
+import tr.edu.etu.bil481.yztr.report.ReportGenerator;
+import tr.edu.etu.bil481.yztr.typosquat.TyposquattingEngine;
+import tr.edu.etu.bil481.yztr.vuln.OsvVulnerabilityEngine;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.stream.Collectors;
+
+@Command(
+        name = "yztr",
+        mixinStandardHelpOptions = true,
+        version = "yztr 1.0.0",
+        description = "Software Supply Chain Risk Scanner",
+        subcommands = { CliMain.DiffCommand.class }
+)
+public class CliMain implements Callable<Integer> {
+
+    @Override
+    public Integer call() {
+        CommandLine.usage(this, System.out);
+        return 0;
+    }
+
+    public static void main(String[] args) {
+        int exitCode = new CommandLine(new CliMain()).execute(args);
+        System.exit(exitCode);
+    }
+
+    @Command(
+            name = "diff",
+            description = "Base ve head Git referansları arasındaki bağımlılık farklarını tarar."
+    )
+    public static class DiffCommand implements Callable<Integer> {
+
+        @Option(names = "--repo", defaultValue = ".", description = "Git depo dizini")
+        private Path repoPath;
+
+        @Option(names = "--base", required = true, description = "Temel Git referansı (base)")
+        private String baseRef;
+
+        @Option(names = "--head", defaultValue = "HEAD", description = "Hedef Git referansı (head)")
+        private String headRef;
+
+        @Option(names = "--files", required = true, description = "Virgülle ayrılmış kilit dosyası yolları")
+        private String filesCsv;
+
+        @Option(names = "--policy", defaultValue = "yztr-policy.yml", description = "YAML politika dosyası yolu")
+        private Path policyPath;
+
+        @Option(names = "--cache-db", defaultValue = ".yztr-cache", description = "Yerel H2 önbellek dosya yolu")
+        private Path cacheDbPath;
+
+        @Option(names = "--json-out", description = "JSON rapor çıktı yolu")
+        private Path jsonOutPath;
+
+        @Option(names = "--md-out", description = "Markdown rapor çıktı yolu")
+        private Path mdOutPath;
+
+        @Option(names = "--offline", defaultValue = "false", description = "Çevrimdışı mod (yalnızca yerel önbellek)")
+        private boolean offline;
+
+        private final ScanOrchestrator customOrchestrator;
+
+        public DiffCommand() {
+            this(null);
+        }
+
+        public DiffCommand(ScanOrchestrator customOrchestrator) {
+            this.customOrchestrator = customOrchestrator;
+        }
+
+        @Override
+        public Integer call() {
+            try {
+                if (policyPath == null || !Files.exists(policyPath) || !Files.isRegularFile(policyPath)) {
+                    throw new PolicyConfigurationException("Politika dosyası bulunamadı: " + policyPath);
+                }
+
+                List<String> lockfiles = Arrays.stream(filesCsv.split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .toList();
+
+                if (lockfiles.isEmpty()) {
+                    throw new PolicyConfigurationException("En az bir kilit dosyası (--files) belirtilmelidir.");
+                }
+
+                ScanOrchestrator orchestrator = (customOrchestrator != null)
+                        ? customOrchestrator
+                        : buildDefaultOrchestrator(cacheDbPath);
+
+                ScanResult result = orchestrator.runDiffScan(
+                        repoPath, baseRef, headRef, lockfiles, policyPath, offline
+                );
+
+                writeOutputIfRequested(jsonOutPath, result.jsonReport());
+                writeOutputIfRequested(mdOutPath, result.markdownReport());
+
+                return result.policyResult().exitCode();
+            } catch (PolicyConfigurationException e) {
+                System.err.println("[YZTR-CONFIG-ERROR] " + e.getMessage());
+                return 2;
+            } catch (Exception e) {
+                System.err.println("[YZTR-RUNTIME-ERROR] " + e.getMessage());
+                return 2;
+            }
+        }
+
+        private void writeOutputIfRequested(Path outputPath, String content) throws Exception {
+            if (outputPath != null && content != null) {
+                if (outputPath.getParent() != null) {
+                    Files.createDirectories(outputPath.getParent());
+                }
+                Files.writeString(outputPath, content, StandardCharsets.UTF_8);
+            }
+        }
+
+        private ScanOrchestrator buildDefaultOrchestrator(Path cachePath) {
+            H2MetadataCache cache = new H2MetadataCache(cachePath);
+            Set<String> topNpm = loadResourceLines("/top-npm.txt");
+            Set<String> topPypi = loadResourceLines("/top-pypi.txt");
+
+            return new ScanOrchestrator(
+                    List.of(new NpmLockfileParser(), new PyPiLockfileParser(), new CycloneDxParser()),
+                    new DiffAnalyzer(),
+                    new OsvVulnerabilityEngine(cache),
+                    new SpdxLicenseEngine(cache),
+                    new TyposquattingEngine(topNpm, topPypi),
+                    new PolicyEngine(),
+                    new ReportGenerator(),
+                    Clock.systemUTC()
+            );
+        }
+
+        private Set<String> loadResourceLines(String resourcePath) {
+            try (InputStream is = getClass().getResourceAsStream(resourcePath)) {
+                if (is == null) {
+                    return Set.of();
+                }
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                    return reader.lines()
+                            .map(String::trim)
+                            .filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                            .collect(Collectors.toUnmodifiableSet());
+                }
+            } catch (Exception e) {
+                return Set.of();
+            }
+        }
+    }
+}
