@@ -52,5 +52,11 @@ bin/
 
 # yztr runtime output and local H2 cache files
 .yztr/
+.yztr-cache/
+/yztr-report.json
+/yztr-report.md
 *.mv.db
 *.trace.db
+
+# Local project handoff
+/Proje_Kodları/
