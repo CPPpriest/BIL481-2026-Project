@@ -1,0 +1,79 @@
+name: yztr CI & PR Gate
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Build, test, and package fat JAR
+        working-directory: yztr
+        run: mvn clean package
+
+      - name: Run yztr PR diff check
+        if: github.event_name == 'pull_request'
+        id: yztr_scan
+        continue-on-error: true
+        run: |
+          java -jar yztr/target/yztr.jar diff \
+            --base "origin/${{ github.base_ref }}" \
+            --head "HEAD" \
+            --files "package-lock.json" \
+            --policy "yztr-policy.yml" \
+            --json-out yztr-report.json \
+            --md-out yztr-report.md
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Upsert idempotent PR comment
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            if (!fs.existsSync('yztr-report.md')) return;
+            const body = fs.readFileSync('yztr-report.md', 'utf8');
+            const marker = '<!-- yztr-report -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Enforce yztr exit code
+        if: github.event_name == 'pull_request'
+        run: exit "${{ steps.yztr_scan.outputs.exit_code }}"

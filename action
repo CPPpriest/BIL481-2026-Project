@@ -1,0 +1,40 @@
+name: "yztr Supply Chain Risk Scanner"
+description: "Scans PR dependency diffs for vulnerabilities, license conflicts, and typosquatting."
+inputs:
+  base-ref:
+    description: "Base Git reference"
+    required: true
+  head-ref:
+    description: "Head Git reference"
+    required: false
+    default: "HEAD"
+  files:
+    description: "Comma-separated lockfile paths"
+    required: true
+  policy:
+    description: "Path to yztr-policy.yml"
+    required: false
+    default: "yztr-policy.yml"
+  offline:
+    description: "Run in offline cache-only mode"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run yztr diff scan
+      shell: bash
+      run: |
+        OFFLINE_FLAG=""
+        if [ "${{ inputs.offline }}" = "true" ]; then
+          OFFLINE_FLAG="--offline"
+        fi
+        java -jar "${{ github.action_path }}/yztr/target/yztr.jar" diff \
+          --base "${{ inputs.base-ref }}" \
+          --head "${{ inputs.head-ref }}" \
+          --files "${{ inputs.files }}" \
+          --policy "${{ inputs.policy }}" \
+          --json-out yztr-report.json \
+          --md-out yztr-report.md \
+          $OFFLINE_FLAG
