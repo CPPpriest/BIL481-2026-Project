@@ -7,12 +7,17 @@ import parser.LockfileParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Computes dependency diffs between base and head Git refs using read-only
@@ -20,36 +25,49 @@ import java.util.Optional;
  */
 public class DiffAnalyzer {
 
+    private static final long GIT_TIMEOUT_SECONDS = 60;
+
+    /** Deterministic order of diff entries: ecosystem, then name, then version. */
+    private static final Comparator<PackageId> PACKAGE_ORDER = Comparator
+            .comparing((PackageId p) -> p.ecosystem().toLowerCase(Locale.ROOT))
+            .thenComparing(PackageId::name)
+            .thenComparing(PackageId::version);
+
     /**
      * Reads a file snapshot directly from Git object storage without touching the working directory.
+     *
+     * @return the file content, or {@link Optional#empty()} if the file does not exist at {@code gitRef}
+     *         (for example a lockfile added or deleted by the pull request)
+     * @throws IllegalArgumentException if {@code gitRef} is not a commit in the repository,
+     *         or {@code repoDir} is not a Git repository
+     * @throws IllegalStateException if Git cannot be run
      */
     public Optional<String> readFileAtRef(Path repoDir, String gitRef, String relativePath) {
         Objects.requireNonNull(repoDir, "repoDir must not be null");
         Objects.requireNonNull(gitRef, "gitRef must not be null");
         Objects.requireNonNull(relativePath, "relativePath must not be null");
 
-        String normalizedPath = relativePath.replace('\\', '/');
-        ProcessBuilder pb = new ProcessBuilder(
-                "git", "-C", repoDir.toAbsolutePath().toString(),
-                "show", gitRef + ":" + normalizedPath
-        );
-        pb.redirectErrorStream(false);
-
-        try {
-            Process process = pb.start();
-            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            int exitCode = process.waitFor();
-            if (exitCode != 0) {
-                // File may not exist in baseRef (newly added lockfile) or headRef (deleted lockfile)
-                return Optional.empty();
-            }
-            return Optional.of(stdout);
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to execute git show for " + gitRef + ":" + normalizedPath, e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while running git show", e);
+        String ref = gitRef.trim();
+        if (ref.isEmpty() || ref.startsWith("-")) {
+            // A leading '-' would be read by git as an option, not a ref.
+            throw new IllegalArgumentException("Invalid Git ref: '" + gitRef + "'");
         }
+        String normalizedPath = relativePath.replace('\\', '/');
+        while (normalizedPath.startsWith("./")) {
+            normalizedPath = normalizedPath.substring(2);
+        }
+
+        if (runGit(repoDir, "rev-parse", "--verify", "--quiet", ref + "^{commit}").exitCode() != 0) {
+            throw new IllegalArgumentException(
+                    "Git ref '" + ref + "' does not name a commit in " + repoDir.toAbsolutePath());
+        }
+
+        GitOutput show = runGit(repoDir, "show", ref + ":" + normalizedPath);
+        if (show.exitCode() != 0) {
+            // The ref exists, so a failure here means the file is absent at that ref.
+            return Optional.empty();
+        }
+        return Optional.of(stripByteOrderMark(show.stdout()));
     }
 
     /**
@@ -75,69 +93,121 @@ public class DiffAnalyzer {
 
     /**
      * Pure in-memory diff calculation for easy unit testing.
+     *
+     * <p>Packages are matched by ecosystem and name (PyPI names are compared in PEP 503 normalized
+     * form). A package may appear in several versions, as npm allows: versions present on both sides
+     * are {@link ChangeType#UNCHANGED}; the remaining old and new versions are paired newest with newest
+     * and classified as {@link ChangeType#UPGRADED} or {@link ChangeType#DOWNGRADED}, and any left over
+     * are {@link ChangeType#ADDED} or {@link ChangeType#REMOVED}.
+     *
+     * <p>Head packages are the keys for every type except {@link ChangeType#REMOVED}, whose key is the
+     * base package. Entries are ordered by ecosystem, name and version so the output is deterministic.
      */
     public Map<PackageId, ChangeType> computeDiff(List<PackageId> basePackages, List<PackageId> headPackages) {
-        Map<String, PackageId> baseByKey = new LinkedHashMap<>();
-        for (PackageId pkg : basePackages) {
-            baseByKey.put(packageKey(pkg), pkg);
+        Map<String, List<PackageId>> baseByKey = groupByKey(basePackages);
+        Map<String, List<PackageId>> headByKey = groupByKey(headPackages);
+
+        TreeSet<String> keys = new TreeSet<>(baseByKey.keySet());
+        keys.addAll(headByKey.keySet());
+
+        Map<PackageId, ChangeType> changes = new TreeMap<>(PACKAGE_ORDER);
+        for (String key : keys) {
+            classify(baseByKey.getOrDefault(key, List.of()), headByKey.getOrDefault(key, List.of()), changes);
         }
+        return new LinkedHashMap<>(changes);
+    }
 
-        Map<String, PackageId> headByKey = new LinkedHashMap<>();
-        for (PackageId pkg : headPackages) {
-            headByKey.put(packageKey(pkg), pkg);
-        }
-
-        Map<PackageId, ChangeType> changes = new LinkedHashMap<>();
-
-        for (Map.Entry<String, PackageId> entry : headByKey.entrySet()) {
-            String key = entry.getKey();
-            PackageId headPkg = entry.getValue();
-            PackageId basePkg = baseByKey.get(key);
-
-            if (basePkg == null) {
-                changes.put(headPkg, ChangeType.ADDED);
-            } else if (basePkg.version().equals(headPkg.version())) {
-                changes.put(headPkg, ChangeType.UNCHANGED);
+    private void classify(List<PackageId> base, List<PackageId> head, Map<PackageId, ChangeType> changes) {
+        List<PackageId> oldOnly = new ArrayList<>();
+        List<PackageId> newOnly = new ArrayList<>(head);
+        for (PackageId basePkg : base) {
+            PackageId same = findSameVersion(basePkg, newOnly);
+            if (same != null) {
+                newOnly.remove(same);
+                changes.put(same, ChangeType.UNCHANGED);
             } else {
-                int cmp = compareVersions(basePkg.version(), headPkg.version());
-                changes.put(headPkg, cmp < 0 ? ChangeType.UPGRADED : ChangeType.DOWNGRADED);
+                oldOnly.add(basePkg);
             }
         }
 
-        for (Map.Entry<String, PackageId> entry : baseByKey.entrySet()) {
-            if (!headByKey.containsKey(entry.getKey())) {
-                changes.put(entry.getValue(), ChangeType.REMOVED);
+        // Pair newest with newest: base {2.6.9, 4.3.4} -> head {3.2.7, 4.3.5} is 4.3.4 upgraded to 4.3.5
+        // plus 3.2.7 added, not 4.3.4 downgraded to 3.2.7.
+        Comparator<PackageId> newestFirst = (x, y) -> VersionComparator.compare(x.ecosystem(), y.version(), x.version());
+        oldOnly.sort(newestFirst);
+        newOnly.sort(newestFirst);
+
+        int paired = Math.min(oldOnly.size(), newOnly.size());
+        for (int i = 0; i < paired; i++) {
+            PackageId oldPkg = oldOnly.get(i);
+            PackageId newPkg = newOnly.get(i);
+            int cmp = VersionComparator.compare(newPkg.ecosystem(), oldPkg.version(), newPkg.version());
+            ChangeType type = cmp < 0 ? ChangeType.UPGRADED
+                    : cmp > 0 ? ChangeType.DOWNGRADED
+                    : ChangeType.UNCHANGED; // e.g. PyPI "1.0" and "1.0.0" name the same release
+            changes.put(newPkg, type);
+        }
+        for (int i = paired; i < newOnly.size(); i++) {
+            changes.put(newOnly.get(i), ChangeType.ADDED);
+        }
+        for (int i = paired; i < oldOnly.size(); i++) {
+            changes.put(oldOnly.get(i), ChangeType.REMOVED);
+        }
+    }
+
+    private static PackageId findSameVersion(PackageId pkg, List<PackageId> candidates) {
+        for (PackageId candidate : candidates) {
+            if (candidate.version().trim().equals(pkg.version().trim())) {
+                return candidate;
             }
         }
-
-        return changes;
+        return null;
     }
 
-    private String packageKey(PackageId pkg) {
-        return pkg.ecosystem().toLowerCase(Locale.ROOT) + ":" + pkg.name().toLowerCase(Locale.ROOT);
-    }
-
-    private int compareVersions(String v1, String v2) {
-        String[] p1 = v1.replaceFirst("^[vV]", "").split("[^0-9A-Za-z]+");
-        String[] p2 = v2.replaceFirst("^[vV]", "").split("[^0-9A-Za-z]+");
-        int max = Math.max(p1.length, p2.length);
-        for (int i = 0; i < max; i++) {
-            String s1 = i < p1.length ? p1[i] : "0";
-            String s2 = i < p2.length ? p2[i] : "0";
-            int cmp = comparePart(s1, s2);
-            if (cmp != 0) {
-                return cmp;
+    private static Map<String, List<PackageId>> groupByKey(List<PackageId> packages) {
+        Map<String, List<PackageId>> grouped = new LinkedHashMap<>();
+        for (PackageId pkg : packages) {
+            List<PackageId> versions = grouped.computeIfAbsent(packageKey(pkg), k -> new ArrayList<>());
+            if (versions.stream().noneMatch(p -> p.version().trim().equals(pkg.version().trim()))) {
+                versions.add(pkg);
             }
         }
-        return v1.compareTo(v2);
+        return grouped;
     }
 
-    private int comparePart(String a, String b) {
-        boolean aNum = a.matches("\\d+");
-        boolean bNum = b.matches("\\d+");
-        if (aNum && bNum) {
-            return Long.compare(Long.parseLong(a), Long.parseLong(b));
+    private static String packageKey(PackageId pkg) {
+        String ecosystem = pkg.ecosystem().toLowerCase(Locale.ROOT);
+        String name = pkg.name().trim().toLowerCase(Locale.ROOT);
+        if ("pypi".equals(ecosystem)) {
+            name = name.replaceAll("[-_.]+", "-"); // PEP 503: Foo_Bar, foo.bar and foo-bar are one project
         }
-        return a.compareToIgnoreCase(b);
+        return ecosystem + ":" + name;
+    }
+
+    private static String stripByteOrderMark(String content) {
+        return content.startsWith("﻿") ? content.substring(1) : content;
+    }
+
+    private record GitOutput(int exitCode, String stdout) {
+    }
+
+    private static GitOutput runGit(Path repoDir, String... args) {
+        List<String> command = new ArrayList<>(List.of("git", "-C", repoDir.toAbsolutePath().toString()));
+        command.addAll(List.of(args));
+        ProcessBuilder pb = new ProcessBuilder(command)
+                .redirectError(ProcessBuilder.Redirect.DISCARD);
+        try {
+            Process process = pb.start();
+            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            if (!process.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new IllegalStateException("git " + args[0] + " timed out");
+            }
+            return new GitOutput(process.exitValue(), stdout);
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to run git " + args[0] + ": is Git installed and on PATH?", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while running git " + args[0], e);
+        }
     }
 }

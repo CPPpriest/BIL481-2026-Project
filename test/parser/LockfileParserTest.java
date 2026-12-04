@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import core.PackageId;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -96,5 +97,93 @@ class LockfileParserTest {
 
         assertTrue(parser.parse("").isEmpty());
         assertThrows(IllegalArgumentException.class, () -> parser.parse("{broken"));
+    }
+
+    @Test
+    void npmParser_skipsWorkspaceAndLinkedPackagesAndKeepsNestedVersions() {
+        NpmLockfileParser parser = new NpmLockfileParser();
+
+        String json = """
+                {
+                  "lockfileVersion": 3,
+                  "packages": {
+                    "": { "name": "monorepo", "version": "1.0.0", "workspaces": ["packages/*"] },
+                    "packages/ui": { "name": "@demo/ui", "version": "0.1.0" },
+                    "node_modules/@demo/ui": { "resolved": "packages/ui", "link": true },
+                    "node_modules/debug": { "version": "4.3.4", "license": "MIT" },
+                    "node_modules/express/node_modules/debug": { "version": "2.6.9", "license": "MIT" },
+                    "node_modules/my-alias": { "name": "real-pkg", "version": "1.2.3", "license": { "type": "ISC" } }
+                  }
+                }
+                """;
+
+        assertEquals(List.of(
+                new PackageId("npm", "debug", "2.6.9"),
+                new PackageId("npm", "debug", "4.3.4"),
+                new PackageId("npm", "real-pkg", "1.2.3")
+        ), parser.parse(json));
+        assertEquals(Map.of(
+                new PackageId("npm", "debug", "2.6.9"), "MIT",
+                new PackageId("npm", "debug", "4.3.4"), "MIT",
+                new PackageId("npm", "real-pkg", "1.2.3"), "ISC"
+        ), parser.declaredLicenses(json));
+    }
+
+    @Test
+    void npmParser_v1ResolvesAliasesAndSkipsNonRegistryVersions() {
+        NpmLockfileParser parser = new NpmLockfileParser();
+
+        String json = """
+                {
+                  "lockfileVersion": 1,
+                  "dependencies": {
+                    "local-lib": { "version": "file:../local-lib" },
+                    "forked": { "version": "github:someone/forked#abc123" },
+                    "my-alias": { "version": "npm:@scope/real@2.0.0" }
+                  }
+                }
+                """;
+
+        assertEquals(List.of(new PackageId("npm", "@scope/real", "2.0.0")), parser.parse(json));
+    }
+
+    @Test
+    void cycloneDxParser_readsNestedComponentsPurlNamesAndDeclaredLicenses() {
+        CycloneDxParser parser = new CycloneDxParser();
+
+        String sbomJson = """
+                {
+                  "bomFormat": "CycloneDX",
+                  "metadata": { "component": { "name": "my-app", "version": "1.0", "purl": "pkg:maven/com.example/my-app@1.0" } },
+                  "components": [
+                    {
+                      "group": "org.springframework", "name": "spring-core", "version": "6.1.0",
+                      "purl": "pkg:maven/org.springframework/spring-core@6.1.0?type=jar",
+                      "licenses": [ { "license": { "id": "Apache-2.0" } } ],
+                      "components": [
+                        { "name": "shaded", "version": "2.0", "purl": "pkg:maven/org.example/shaded@2.0",
+                          "licenses": [ { "expression": "MIT OR GPL-2.0-only" } ] }
+                      ]
+                    },
+                    { "name": "core", "version": "7.24.0", "purl": "pkg:npm/%40babel/core@7.24.0",
+                      "licenses": [ { "license": { "id": "MIT" } }, { "license": { "name": "Custom License" } } ] },
+                    { "name": "golang.org/x/text", "version": "v0.14.0", "purl": "pkg:golang/golang.org/x/text@v0.14.0" },
+                    { "group": "legacy", "name": "no-purl", "version": "1.0" }
+                  ]
+                }
+                """;
+
+        assertEquals(List.of(
+                new PackageId("Maven", "legacy:no-purl", "1.0"),
+                new PackageId("Maven", "org.example:shaded", "2.0"),
+                new PackageId("Maven", "org.springframework:spring-core", "6.1.0"),
+                new PackageId("npm", "@babel/core", "7.24.0")
+        ), parser.parse(sbomJson));
+
+        assertEquals(Map.of(
+                new PackageId("Maven", "org.springframework:spring-core", "6.1.0"), "Apache-2.0",
+                new PackageId("Maven", "org.example:shaded", "2.0"), "MIT OR GPL-2.0-only",
+                new PackageId("npm", "@babel/core", "7.24.0"), "MIT AND (Custom License)"
+        ), parser.declaredLicenses(sbomJson));
     }
 }
