@@ -8,7 +8,7 @@ Each changed package goes through three checks: known vulnerabilities from OSV.d
 
 ## 2.2 System Architecture
 
-yztr uses a **layered architecture**, and the scan itself runs as a **pipeline** driven by one orchestrator. It is not a client-server or microservice system: each run is a short-lived process on the developer's machine or on a GitHub-hosted runner. The Java code is a single Maven module packaged as one executable JAR, and each component in Figure 1 is a Java package under `tr.edu.etu.bil481.yztr`.
+yztr uses a **layered architecture**, and the scan itself runs as a **pipeline** driven by one orchestrator. It is not a client-server or microservice system: each run is a short-lived process on the developer's machine or on a GitHub-hosted runner. The Java code is a single Maven module packaged as one executable JAR, and each component in Figure 1 is a top-level Java package such as `parser` or `diff`. Production code is in `src/<package>/`, tests are in `test/<package>/`, and bundled data such as the popular-package lists is in `resources/`; the `pom.xml` at the repository root points Maven at these folders.
 
 ![Figure 1: UML component diagram of the yztr system architecture](diagrams/component-diagram.png)
 
@@ -18,9 +18,9 @@ yztr uses a **layered architecture**, and the scan itself runs as a **pipeline**
 | --- | --- | --- | --- | --- |
 | Entry points | GitHub Action Wrapper | `action.yml` | Runs `yztr diff` on every pull request and keeps a single report comment up to date | FR-8.1 |
 | Entry points | CLI | `cli` | Parses commands and options, starts the scan, returns the exit code | FR-7.1 |
-| Application | Scan Orchestrator | `orchestrator` | Runs the pipeline steps in order and collects the findings | — |
-| Analysis core | Dependency Parser | `parser` | Reads lockfiles and SBOM files into package lists; shared JSON/YAML reading | FR-1.1, FR-1.2 |
-| Analysis core | Diff Analyzer | `diff` | Reads the base and head files with `git show` and classifies each package as added, removed, upgraded, downgraded or unchanged | FR-2.1 |
+| Application | Scan Orchestrator | `orchestrator` | Runs the pipeline steps in order, passes licenses declared in the dependency files to the License Engine, and collects the findings | — |
+| Analysis core | Dependency Parser | `parser` | Reads lockfiles and SBOM files into package lists and their declared licenses, and warns about unpinned `requirements.txt` lines; shared JSON/YAML reading | FR-1.1, FR-1.2 |
+| Analysis core | Diff Analyzer | `diff` | Reads the base and head files with `git show` and classifies each package as added, removed, upgraded, downgraded or unchanged, ordering versions by each ecosystem's rules (SemVer for npm, PEP 440 for PyPI, Maven version ordering) | FR-2.1 |
 | Analysis core | Vulnerability Engine | `vuln` | Matches package versions against OSV.dev advisories and merges CVE, GHSA and PYSEC identifiers | UC-1, FR-3.1 |
 | Analysis core | License Engine | `license` | Normalizes licenses to SPDX and evaluates compatibility with the project license | UC-2, FR-4.1, FR-4.2 |
 | Analysis core | Typosquatting Engine | `typosquat` | Compares names with the 15,000 most popular packages and flags names missing from the registry | UC-3, FR-5.1, FR-5.2 |
@@ -40,8 +40,8 @@ The architecture follows four rules:
 A run of `yztr diff --base <ref> --head <ref>` passes through the components in this order:
 
 1. The **CLI** parses the arguments and calls the **Scan Orchestrator**.
-2. The **Diff Analyzer** reads the dependency files of both refs with `git show`, the **Dependency Parser** turns them into package lists, and the Diff Analyzer classifies the changed packages.
-3. The **Vulnerability Engine** and **License Engine** evaluate every added, upgraded or downgraded package. The **Typosquatting Engine** evaluates every added npm or PyPI package.
+2. The **Diff Analyzer** reads the dependency files of both refs with `git show`, the **Dependency Parser** turns them into package lists, and the Diff Analyzer classifies the changed packages. A ref that does not name a commit is a tool error.
+3. The **Vulnerability Engine** and **License Engine** evaluate every added, upgraded or downgraded package; the License Engine uses a license declared in the lockfile or SBOM when there is one. The **Typosquatting Engine** evaluates every added npm or PyPI package.
 4. The **Policy Engine** applies `yztr-policy.yml`: it marks findings that have an unexpired suppression and compares the remaining findings with the BLOCK and WARN thresholds.
 5. The **Report Generator** writes the Markdown and JSON reports, and the CLI exits with 0 (no blocking finding), 1 (BLOCK threshold reached) or 2 (tool error).
 6. In CI, the **GitHub Action Wrapper** posts the Markdown report as the pull request comment or updates the existing one.
@@ -55,7 +55,7 @@ yztr has no web frontend and no server. Its user interfaces are the command-line
 | Language and runtime | Java 21 LTS | All application code |
 | Build | Maven 3.9, maven-shade-plugin | Dependency management, tests, one executable JAR (`target/yztr.jar`) |
 | CLI framework | picocli | Commands, options, help text, exit codes |
-| JSON and YAML | Jackson (`jackson-databind`, `jackson-dataformat-yaml`) | Lockfiles, OSV.dev responses, the `yztr-policy.yml` policy file |
+| JSON and YAML | Jackson (`jackson-databind`, `jackson-dataformat-yaml`) | JSON lockfiles and SBOMs, OSV.dev responses, the `yztr-policy.yml` policy file; the TOML lockfiles `poetry.lock` and `uv.lock` are read by the parser's own line reader |
 | Local database | H2, embedded and file-backed, through JDBC | Cache of OSV.dev responses and registry metadata; data for offline scans |
 | HTTP | `java.net.http.HttpClient` from the JDK | Requests to OSV.dev and the package registries |
 | External data sources | OSV.dev API, npm and PyPI registry APIs | Vulnerability advisories and package metadata |
