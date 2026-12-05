@@ -92,7 +92,7 @@ class SpdxLicenseEngineTest {
         assertTrue(cachedOffline.isEmpty());
         assertEquals(1, remoteCalls.get());
     }
-    
+
     @Test
     void evaluate_coversInternalModeEdgeExpressionsAndUnknownInputs(@TempDir Path tempDir) {
         H2MetadataCache cache = new H2MetadataCache(tempDir.resolve("edge-db"));
@@ -140,4 +140,23 @@ class SpdxLicenseEngineTest {
         assertEquals(1, findings.size());
         assertTrue(findings.get(0).id().startsWith("LIC-UNKNOWN-"));
     }
+    @Test
+    void invalidOrUnverifiedLicensesNeedReviewAndExceptionsUseExactPairs(@TempDir Path tempDir) {
+        H2MetadataCache cache = new H2MetadataCache(tempDir.resolve("license-review"));
+        var engine = new SpdxLicenseEngine(cache, pkg -> Optional.empty());
+        var pkg = new PackageId("npm", "demo", "1.0.0");
+        String project = "LicenseRef-Proprietary";
+        var mode = DistributionMode.DISTRIBUTED_BINARY;
+
+        for (String expression : List.of("(MIT", "Made-Up-License", "MIT OR", "MIT WITH Unknown-Exception")) {
+            var findings = engine.evaluate(pkg, Optional.of(expression), mode, project, true);
+            assertEquals("LIC-REVIEW-demo", findings.getFirst().id());
+        }
+        assertEquals("HIGH",
+                engine.evaluate(pkg, Optional.of("GPL-3.0 WITH Classpath-exception-2.0"), mode, project, true)
+                        .getFirst().severity());
+        assertEquals("HIGH", engine.evaluate(pkg, Optional.of("GPL-3.0+"), mode, project, true).getFirst().severity());
+        assertTrue(engine.evaluate(pkg, Optional.of("MIT OR BSD-3-Clause AND GPL-3.0"), mode, project, true).isEmpty());
+    }
+
 }
