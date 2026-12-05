@@ -2,50 +2,40 @@ package parser;
 
 import core.Finding;
 import core.PackageId;
+import core.VersionOrder;
+import org.tomlj.Toml;
+import org.tomlj.TomlArray;
+import org.tomlj.TomlTable;
 
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Parses Python requirements.txt, poetry.lock, and uv.lock files into PyPI PackageId lists.
- * Emits FR-1.2 warnings for unpinned entries in requirements.txt.
- *
- * <p>A requirements.txt entry counts as pinned only when it has an exact {@code ==} or {@code ===}
- * version without wildcards. Unpinned entries (version ranges, bare names, {@code name @ url}
- * references, local paths) are not returned by {@link #parse(String)}, because there is no single
- * version to scan; {@link #collectWarnings(String)} reports each of them instead. In poetry.lock
- * and uv.lock, the project itself and packages from Git, URL, path or editable sources are
- * skipped, since they do not come from a package index.
- */
+/** Reads pinned pip requirements and package tables in Poetry and uv lockfiles. */
 public class PyPiLockfileParser implements LockfileParser {
 
-    private static final String ECOSYSTEM = "PyPI";
-    private static final Comparator<PackageId> ORDER =
-            Comparator.comparing(PackageId::name).thenComparing(PackageId::version);
-
-    /** PEP 508 project name, optional extras, then the rest of the requirement. */
+    private static final String REQUIREMENT_NAME = "([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)";
     private static final Pattern REQUIREMENT = Pattern.compile(
-            "^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\\s*(?:\\[[^\\]]*\\])?\\s*(.*)$");
+            "^" + REQUIREMENT_NAME + "(?:\\s*\\[[^\\]]*])?(?=\\s|[<>=!~@]|$)\\s*(.*)$");
     private static final Pattern EXACT_SPECIFIER = Pattern.compile("^(?:===|==)\\s*([^\\s*,;]+)$");
-    private static final Pattern TOML_STRING = Pattern.compile("^([A-Za-z0-9_-]+)\\s*=\\s*([\"'])(.*?)\\2\\s*(?:#.*)?$");
-    private static final Pattern TOML_INLINE_TABLE = Pattern.compile("^source\\s*=\\s*\\{(.*)\\}\\s*(?:#.*)?$");
-    private static final Set<String> NON_INDEX_SOURCES = Set.of("git", "url", "path", "directory", "file", "editable", "virtual");
+    private static final Pattern PACKAGE_TABLE = Pattern.compile("(?m)^\\h*\\[\\[\\h*package\\h*]]");
+    private static final Set<String> NON_REGISTRY_SOURCES = Set.of(
+            "git", "url", "path", "directory", "file", "editable", "virtual");
+    private static final Pattern INCLUDE = Pattern.compile("^(?:-[rc]\\s*[^\\s]+|--(?:requirement|constraint)(?:[=\\s].+)?)$");
+    private static final Pattern REQUIREMENTS_FILE = Pattern.compile("(^|/)requirements[-_.][^/]+\\.txt$");
 
     @Override
     public boolean supports(String fileName) {
         if (fileName == null) {
             return false;
         }
-        String lower = fileName.toLowerCase(Locale.ROOT);
-        return lower.endsWith("requirements.txt")
-                || lower.endsWith("poetry.lock")
-                || lower.endsWith("uv.lock");
+        String lower = fileName.replace('\\', '/').toLowerCase(Locale.ROOT);
+        return lower.endsWith("requirements.txt") || REQUIREMENTS_FILE.matcher(lower).find() || isTomlLock(lower);
     }
 
     @Override
@@ -53,180 +43,136 @@ public class PyPiLockfileParser implements LockfileParser {
         if (content == null || content.isBlank()) {
             return List.of();
         }
-        Set<PackageId> packages = new TreeSet<>(ORDER);
-        if (isTomlLock(content)) {
-            parseTomlLock(content, packages);
-        } else {
-            for (String line : requirementLines(content)) {
-                Requirement req = Requirement.parse(line);
-                if (req.pinnedVersion() != null) {
-                    packages.add(new PackageId(ECOSYSTEM, req.name(), req.pinnedVersion()));
-                }
-            }
+        if (PACKAGE_TABLE.matcher(content).find()) {
+            return parseTomlLock(content);
         }
-        return List.copyOf(packages);
+        return parseRequirements(content).packages().stream().filter(PackageId::hasResolvedVersion).toList();
+    }
+
+    @Override
+    public List<PackageId> parse(String fileName, String content) {
+        return isTomlLock(fileName) ? parseTomlLock(content) : parseRequirements(content).packages();
     }
 
     @Override
     public List<Finding> collectWarnings(String content) {
-        if (content == null || content.isBlank() || isTomlLock(content)) {
-            return List.of();
-        }
-        List<Finding> warnings = new ArrayList<>();
-        Set<String> seen = new TreeSet<>();
-        for (String line : requirementLines(content)) {
-            Requirement req = Requirement.parse(line);
-            if (req.pinnedVersion() != null || !seen.add(req.name().toLowerCase(Locale.ROOT))) {
+        return content == null || PACKAGE_TABLE.matcher(content).find() ? List.of() : parseRequirements(content).warnings();
+    }
+
+    @Override
+    public List<Finding> collectWarnings(String fileName, String content) {
+        return isTomlLock(fileName) ? List.of() : parseRequirements(content).warnings();
+    }
+
+    private boolean isTomlLock(String value) {
+        String lower = value.replace('\\', '/').toLowerCase(Locale.ROOT);
+        return lower.equals("poetry.lock") || lower.endsWith("/poetry.lock")
+                || lower.equals("uv.lock") || lower.endsWith("/uv.lock");
+    }
+
+    private Requirements parseRequirements(String content) {
+        Set<PackageId> packages = new LinkedHashSet<>();
+        Map<String, Finding> warnings = new LinkedHashMap<>();
+        String logicalLines = content.replaceFirst("^\\uFEFF", "").replaceAll("\\\\\\h*\\R", " ");
+        for (String raw : logicalLines.split("\\R")) {
+            String line = raw.replaceFirst("(^|\\s)#.*$", "").split(";", 2)[0].strip();
+            if (line.isEmpty()) {
                 continue;
             }
-            warnings.add(new Finding(
-                    "UNPINNED-" + req.name().toLowerCase(Locale.ROOT),
-                    new PackageId(ECOSYSTEM, req.name(), "UNPINNED"),
-                    "PARSER",
-                    "WARN",
-                    "Dependency '" + req.name() + "' is not strictly pinned with '==' in requirements.txt (FR-1.2)."
-            ));
-        }
-        return warnings;
-    }
-
-    private static boolean isTomlLock(String content) {
-        return content.contains("[[package]]");
-    }
-
-    // ---------------------------------------------------------------- requirements.txt
-
-    /**
-     * Returns the requirement lines: continuation lines joined, comments removed, and
-     * blank lines and pip options ({@code -r}, {@code -e}, {@code --index-url}, ...) skipped.
-     */
-    private static List<String> requirementLines(String content) {
-        List<String> lines = new ArrayList<>();
-        StringBuilder logical = new StringBuilder();
-        for (String raw : content.split("\\R", -1)) {
-            String line = stripComment(raw);
-            if (line.endsWith("\\")) {
-                logical.append(line, 0, line.length() - 1).append(' ');
+            if (INCLUDE.matcher(line).matches()) {
+                warnings.putIfAbsent("REQUIREMENTS-INCLUDE", warning("REQUIREMENTS-INCLUDE", "requirements",
+                        "An included requirements or constraints file was not expanded. Select its dependency files explicitly."));
                 continue;
             }
-            logical.append(line);
-            String joined = logical.toString().trim();
-            logical.setLength(0);
-            if (!joined.isEmpty() && !joined.startsWith("-")) {
-                lines.add(joined);
+            if (line.startsWith("-") && !line.startsWith("-e ") && !line.startsWith("--editable")) {
+                continue;
             }
-        }
-        return lines;
-    }
 
-    /** Removes a comment: '#' at the start of a line or after whitespace (a URL fragment like #egg= stays). */
-    private static String stripComment(String line) {
-        for (int i = 0; i < line.length(); i++) {
-            if (line.charAt(i) == '#' && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
-                return line.substring(0, i).stripTrailing();
-            }
-        }
-        return line.stripTrailing();
-    }
-
-    /** A requirements.txt entry; {@code pinnedVersion} is null when the entry is not pinned. */
-    private record Requirement(String name, String pinnedVersion) {
-
-        static Requirement parse(String line) {
-            Matcher m = REQUIREMENT.matcher(line);
-            if (!m.matches()) {
-                // A local path, archive or URL without a project name.
-                return new Requirement(line.split("\\s+")[0], null);
-            }
-            String rest = m.group(2);
-            int marker = rest.indexOf(';');
-            if (marker >= 0) {
-                rest = rest.substring(0, marker); // environment marker
-            }
-            int option = rest.indexOf(" --");
-            if (option >= 0) {
-                rest = rest.substring(0, option); // per-requirement options such as --hash
-            }
-            rest = rest.trim();
-            if (rest.startsWith("--")) {
-                rest = "";
-            }
-            String pinned = null;
-            if (!rest.startsWith("@")) { // "name @ url" is a direct reference, never pinned
-                for (String specifier : rest.split(",")) {
-                    Matcher exact = EXACT_SPECIFIER.matcher(specifier.trim());
-                    if (exact.matches()) {
-                        pinned = exact.group(1);
-                        break;
-                    }
-                }
-            }
-            return new Requirement(m.group(1), pinned);
-        }
-    }
-
-    // ---------------------------------------------------------------- poetry.lock and uv.lock
-
-    private void parseTomlLock(String content, Set<PackageId> target) {
-        PackageBlock current = null;
-        String section = "";
-        for (String raw : content.split("\\R")) {
-            String line = raw.trim();
-            if (line.startsWith("[")) {
-                if ("[[package]]".equals(line)) {
-                    addIfIndexed(current, target);
-                    current = new PackageBlock();
-                    section = "package";
-                } else {
-                    section = line.replaceAll("[\\[\\]\\s]", "");
-                    if (!section.startsWith("package.")) {
-                        addIfIndexed(current, target);
-                        current = null; // a top-level table such as [metadata] ends the package
-                    }
+            var entry = REQUIREMENT.matcher(line);
+            if (entry.matches()) {
+                String name = entry.group(1);
+                String specifiers = entry.group(2).split("\\s+--", 2)[0];
+                String version = pinnedVersion(specifiers);
+                PackageId pkg = new PackageId("PyPI", name, version == null ? PackageId.UNPINNED : version);
+                packages.add(pkg);
+                if (!pkg.hasResolvedVersion()) {
+                    String id = "UNPINNED-" + pkg.normalizedName();
+                    warnings.putIfAbsent(id, warning(id, name,
+                            "Dependency '" + name + "' does not specify one pinned registry version."));
                 }
                 continue;
             }
-            if (current == null) {
-                continue;
+            warnings.putIfAbsent("REQUIREMENTS-UNRESOLVED", warning("REQUIREMENTS-UNRESOLVED", "requirements",
+                    "Some requirements have no resolved registry package name and version."));
+        }
+        return new Requirements(sorted(packages), List.copyOf(warnings.values()));
+    }
+
+    private String pinnedVersion(String specifiers) {
+        if (specifiers.startsWith("@")) {
+            return null;
+        }
+        String pinned = null;
+        for (String specifier : specifiers.split(",")) {
+            var exact = EXACT_SPECIFIER.matcher(specifier.strip());
+            if (exact.matches()) {
+                String version = exact.group(1);
+                if (!VersionOrder.isPythonVersion(version)
+                        || !new PackageId("PyPI", "requirements", version).hasResolvedVersion()
+                        || (pinned != null && VersionOrder.compare("PyPI", pinned, version) != 0)) {
+                    return null;
+                }
+                pinned = version;
             }
-            if ("package".equals(section)) {
-                Matcher kv = TOML_STRING.matcher(line);
-                if (kv.matches()) {
-                    switch (kv.group(1)) {
-                        case "name" -> current.name = kv.group(3).trim();
-                        case "version" -> current.version = kv.group(3).trim();
-                        default -> { }
-                    }
+        }
+        return pinned;
+    }
+
+    private List<PackageId> parseTomlLock(String content) {
+        var result = Toml.parse(content);
+        if (result.hasErrors()) {
+            throw new IllegalArgumentException("Malformed Poetry or uv lockfile at " + result.errors().getFirst().position());
+        }
+        TomlArray packages = result.getArray("package");
+        if (packages == null) {
+            if (result.contains("metadata") || result.contains("version")) {
+                return List.of();
+            }
+            throw new IllegalArgumentException("Expected a Poetry or uv lockfile with package tables.");
+        }
+
+        Set<PackageId> resolved = new LinkedHashSet<>();
+        for (int i = 0; i < packages.size(); i++) {
+            if (!(packages.get(i) instanceof TomlTable table)) {
+                throw new IllegalArgumentException("Invalid package entry in Poetry or uv lockfile.");
+            }
+            TomlTable source = table.getTable("source");
+            if (source != null) {
+                String type = source.getString("type");
+                boolean nonRegistry = type == null
+                        ? source.keySet().stream().anyMatch(NON_REGISTRY_SOURCES::contains)
+                        : NON_REGISTRY_SOURCES.contains(type);
+                if (nonRegistry) {
                     continue;
                 }
-                Matcher source = TOML_INLINE_TABLE.matcher(line);
-                if (source.matches()) {
-                    // uv.lock: source = { registry = "..." } or { editable = "." }, { git = "..." }, ...
-                    String firstKey = source.group(1).trim().split("[\\s=]", 2)[0];
-                    current.fromIndex = !NON_INDEX_SOURCES.contains(firstKey);
-                }
-            } else if ("package.source".equals(section)) {
-                // poetry.lock: [package.source] type = "git" | "directory" | "file" | "url" | "legacy"
-                Matcher kv = TOML_STRING.matcher(line);
-                if (kv.matches() && "type".equals(kv.group(1))) {
-                    current.fromIndex = !NON_INDEX_SOURCES.contains(kv.group(3).trim());
-                }
             }
+            PackageId pkg = new PackageId("PyPI", table.getString("name"), table.getString("version"));
+            if (!pkg.hasRegistryName() || !pkg.hasResolvedVersion() || !VersionOrder.isPythonVersion(pkg.version())) {
+                throw new IllegalArgumentException("A Poetry or uv package has a missing or invalid name or version.");
+            }
+            resolved.add(pkg);
         }
-        addIfIndexed(current, target);
+        return sorted(resolved);
     }
 
-    private static void addIfIndexed(PackageBlock block, Set<PackageId> target) {
-        if (block != null && block.fromIndex
-                && block.name != null && !block.name.isEmpty()
-                && block.version != null && !block.version.isEmpty()) {
-            target.add(new PackageId(ECOSYSTEM, block.name, block.version));
-        }
+    private Finding warning(String id, String name, String message) {
+        return new Finding(id, new PackageId("PyPI", name, PackageId.UNPINNED), "PARSER", "WARN", message);
     }
 
-    private static final class PackageBlock {
-        private String name;
-        private String version;
-        private boolean fromIndex = true;
+    private List<PackageId> sorted(Set<PackageId> packages) {
+        return packages.stream().sorted(Comparator.comparing(PackageId::name).thenComparing(PackageId::version)).toList();
+    }
+
+    private record Requirements(List<PackageId> packages, List<Finding> warnings) {
     }
 }

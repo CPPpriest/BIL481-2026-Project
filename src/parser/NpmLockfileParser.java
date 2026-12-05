@@ -1,39 +1,34 @@
 package parser;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
+import core.Finding;
 import core.PackageId;
+import core.VersionOrder;
 
 import java.io.IOException;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.Set;
 
-/**
- * Parses npm package-lock.json (v1, v2, and v3) lockfiles into PackageId lists.
- *
- * <p>Only packages installed from the registry are returned: the root project, workspace
- * packages, symlinked ({@code "link": true}) entries and v1 {@code file:} or Git dependencies
- * are skipped, since there is no registry version to check. An npm alias
- * ({@code "my-alias": "npm:real-pkg@1.0.0"}) is reported under the real package name.
- */
+/** Parses npm v1, v2 and v3 lockfiles, including aliases, nested versions and declared licenses. */
 public class NpmLockfileParser implements LockfileParser {
 
-    private static final String NODE_MODULES = "node_modules/";
-    private static final Comparator<PackageId> ORDER =
-            Comparator.comparing(PackageId::name).thenComparing(PackageId::version);
-
-    private final ObjectMapper objectMapper;
+    private final ObjectReader reader;
 
     public NpmLockfileParser() {
         this(new ObjectMapper());
     }
 
     public NpmLockfileParser(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+        this.reader = objectMapper.reader().with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
+                DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
     @Override
@@ -41,107 +36,130 @@ public class NpmLockfileParser implements LockfileParser {
         if (fileName == null) {
             return false;
         }
-        String lower = fileName.toLowerCase(Locale.ROOT).replace('\\', '/');
+        String lower = fileName.replace('\\', '/').toLowerCase(Locale.ROOT);
         return lower.equals("package-lock.json") || lower.endsWith("/package-lock.json");
     }
 
     @Override
     public List<PackageId> parse(String content) {
-        return List.copyOf(read(content).keySet());
+        return sortedPackages(readPackages(content)).stream().filter(PackageId::hasResolvedVersion).toList();
+    }
+
+    @Override
+    public List<PackageId> parse(String fileName, String content) {
+        if (content.isBlank()) {
+            throw new IllegalArgumentException("Empty package-lock.json");
+        }
+        return sortedPackages(readPackages(content));
+    }
+
+    private List<PackageId> sortedPackages(Map<PackageId, Set<String>> packages) {
+        return packages.keySet().stream()
+                .sorted(Comparator.comparing(PackageId::name).thenComparing(PackageId::version))
+                .toList();
     }
 
     @Override
     public Map<PackageId, String> declaredLicenses(String content) {
-        Map<PackageId, String> licenses = new LinkedHashMap<>();
-        read(content).forEach((pkg, license) -> {
-            if (!license.isEmpty()) {
-                licenses.put(pkg, license);
+        Map<PackageId, String> declarations = new LinkedHashMap<>();
+        readPackages(content).forEach((pkg, licenses) -> {
+            if (pkg.hasResolvedVersion() && licenses.size() == 1) {
+                declarations.put(pkg, licenses.iterator().next());
             }
         });
-        return licenses;
+        return declarations;
     }
 
-    /** Returns each package in deterministic order with its declared license ("" if none). */
-    private Map<PackageId, String> read(String content) {
-        Map<PackageId, String> packages = new TreeMap<>(ORDER);
+    @Override
+    public List<Finding> collectWarnings(String content) {
+        return readPackages(content).keySet().stream()
+                .filter(pkg -> !pkg.hasResolvedVersion() || !pkg.hasRegistryName())
+                .map(ignored -> new Finding("NPM-UNRESOLVED", new PackageId("npm", "package-lock", PackageId.UNPINNED),
+                        "PARSER", "WARN", "Some npm dependencies have no resolved registry package name and version."))
+                .distinct()
+                .toList();
+    }
+
+    private Map<PackageId, Set<String>> readPackages(String content) {
         if (content == null || content.isBlank()) {
-            return packages;
+            return Map.of();
         }
-        JsonNode root;
         try {
-            root = objectMapper.readTree(content);
+            JsonNode root = reader.readTree(content);
+            if (!root.isObject()) {
+                throw new IllegalArgumentException("package-lock.json must be a JSON object.");
+            }
+            Map<PackageId, Set<String>> result = new LinkedHashMap<>();
+            JsonNode packages = root.get("packages");
+            if (packages != null) {
+                if (!packages.isObject()) {
+                    throw new IllegalArgumentException("The npm lockfile 'packages' field must be an object.");
+                }
+                packages.properties().forEach(entry -> {
+                    String installedName = packageAt(entry.getKey());
+                    JsonNode item = entry.getValue();
+                    if (installedName != null && item.isObject() && !item.path("link").asBoolean()) {
+                        String name = item.path("name").asText("").trim();
+                        addPackage(result, name.isEmpty() ? installedName : name, item);
+                    }
+                });
+                return result;
+            }
+
+            JsonNode dependencies = root.get("dependencies");
+            if (dependencies != null && dependencies.isObject()) {
+                parseV1Dependencies(dependencies, result);
+            } else if (dependencies != null || root.path("lockfileVersion").asInt() != 1) {
+                throw new IllegalArgumentException("Expected npm packages or v1 dependencies in package-lock.json.");
+            }
+            return result;
         } catch (IOException e) {
             throw new IllegalArgumentException("Failed to parse package-lock.json", e);
         }
-        JsonNode packagesNode = root.path("packages");
-        if (packagesNode.isObject()) {
-            parseV2V3Packages(packagesNode, packages);
-        } else {
-            parseV1Dependencies(root.path("dependencies"), packages);
-        }
-        return packages;
     }
 
-    private void parseV2V3Packages(JsonNode packagesNode, Map<PackageId, String> target) {
-        var fields = packagesNode.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
-            String pathKey = entry.getKey();
-            JsonNode value = entry.getValue();
-
-            // "" is the root project; keys without node_modules/ are workspace sources.
-            int idx = pathKey.lastIndexOf(NODE_MODULES);
-            if (idx < 0 || !value.isObject() || value.path("link").asBoolean(false)) {
-                continue;
+    private void parseV1Dependencies(JsonNode dependencies, Map<PackageId, Set<String>> result) {
+        dependencies.properties().forEach(entry -> {
+            JsonNode item = entry.getValue();
+            addPackage(result, entry.getKey(), item);
+            JsonNode children = item.path("dependencies");
+            if (children.isObject()) {
+                parseV1Dependencies(children, result);
             }
-            String version = value.path("version").asText("").trim();
-            if (version.isEmpty()) {
-                continue;
-            }
-            // "name" is only written when it differs from the folder name (npm aliases).
-            String name = value.path("name").asText("").trim();
-            if (name.isEmpty()) {
-                name = pathKey.substring(idx + NODE_MODULES.length()).trim();
-            }
-            if (!name.isEmpty()) {
-                target.putIfAbsent(new PackageId("npm", name, version), license(value.path("license")));
-            }
-        }
+        });
     }
 
-    private void parseV1Dependencies(JsonNode dependenciesNode, Map<PackageId, String> target) {
-        if (!dependenciesNode.isObject()) {
+    private void addPackage(Map<PackageId, Set<String>> result, String name, JsonNode item) {
+        String version = item.path("version").asText("").trim();
+        if (version.startsWith("npm:")) {
+            int separator = version.lastIndexOf('@');
+            if (separator > 4) {
+                name = version.substring(4, separator);
+                version = version.substring(separator + 1);
+            }
+        }
+
+        PackageId pkg = new PackageId("npm", name.trim(), version);
+        boolean resolved = pkg.hasRegistryName() && pkg.hasResolvedVersion() && VersionOrder.isNpmVersion(version);
+        if (!resolved) {
+            // Keep a warning marker, without treating a path or Git checkout as a registry dependency.
+            result.putIfAbsent(new PackageId("npm", pkg.name(), PackageId.UNPINNED), Set.of());
             return;
         }
-        var fields = dependenciesNode.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
-            String name = entry.getKey().trim();
-            JsonNode value = entry.getValue();
-            String version = value.path("version").asText("").trim();
-
-            if (version.startsWith("npm:")) {
-                // Alias: "npm:real-name@1.2.3" (the real name may be scoped: "npm:@scope/pkg@1.2.3").
-                String spec = version.substring(4);
-                int at = spec.lastIndexOf('@');
-                if (at > 0) {
-                    name = spec.substring(0, at);
-                    version = spec.substring(at + 1);
-                }
-            }
-            // file:, link:, git+https:, github: and similar versions do not come from the registry.
-            if (!name.isEmpty() && !version.isEmpty() && !version.contains(":") && !version.contains("/")) {
-                target.putIfAbsent(new PackageId("npm", name, version), "");
-            }
-            parseV1Dependencies(value.path("dependencies"), target);
+        Set<String> declarations = result.computeIfAbsent(pkg, ignored -> new LinkedHashSet<>());
+        JsonNode license = item.path("license");
+        String declaration = (license.isTextual() ? license.asText() : license.path("type").asText("")).trim();
+        if (!declaration.isEmpty()) {
+            declarations.add(declaration);
         }
     }
 
-    /** Reads the "license" field: a string, or the legacy {"type": "MIT"} object form. */
-    private static String license(JsonNode node) {
-        if (node.isTextual()) {
-            return node.asText().trim();
+    private String packageAt(String path) {
+        String marker = "node_modules/";
+        int nested = path.lastIndexOf("/" + marker);
+        if (nested >= 0) {
+            return path.substring(nested + 1 + marker.length());
         }
-        return node.path("type").asText("").trim();
+        return path.startsWith(marker) ? path.substring(marker.length()) : null;
     }
 }

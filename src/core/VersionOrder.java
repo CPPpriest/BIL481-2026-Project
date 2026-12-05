@@ -1,31 +1,25 @@
-package diff;
+package core;
 
-import java.util.ArrayList;
+import org.apache.maven.artifact.versioning.ComparableVersion;
+
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Orders package versions with the rules of each ecosystem, so the diff can tell an
- * upgrade from a downgrade (FR-2.1).
- *
- * <ul>
- *   <li>npm: Semantic Versioning 2.0.0 (pre-releases sort before the release, build metadata is ignored).</li>
- *   <li>PyPI: PEP 440 (epochs, {@code .devN} &lt; {@code aN} &lt; {@code bN} &lt; {@code rcN} &lt; release
- *       &lt; {@code .postN}, local versions).</li>
- *   <li>Maven and any other ecosystem: Maven's ordering ({@code alpha} &lt; {@code beta} &lt; {@code milestone}
- *       &lt; {@code rc} &lt; {@code snapshot} &lt; release &lt; {@code sp}).</li>
- * </ul>
- *
- * A version that does not follow its ecosystem's syntax is compared with the Maven rules, which
- * accept any string, so {@link #compare} never throws for non-null input.
+ * Orders versions for dependency diffs, registry validation, and fixed-version selection.
+ * Parses npm SemVer and PyPI PEP 440. Maven ordering also handles unknown ecosystems
+ * and pairs of versions outside their ecosystem's syntax.
  */
-public final class VersionComparator {
+public final class VersionOrder {
 
+    private static final String SEMVER_SUFFIX = "(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?"
+            + "(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$";
+    private static final Pattern NPM_LOCK_VERSION = Pattern.compile(
+            "^[vV]?\\d+\\.\\d+\\.\\d+" + SEMVER_SUFFIX);
     private static final Pattern SEMVER = Pattern.compile(
-            "^[v=]?\\s*(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$");
+            "^[vV=]?\\s*(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?" + SEMVER_SUFFIX);
 
     private static final Pattern PEP440 = Pattern.compile(
             "^v?(?:(\\d+)!)?(\\d+(?:\\.\\d+)*)"
@@ -35,27 +29,18 @@ public final class VersionComparator {
                     + "(?:\\+([a-z0-9]+(?:[-_.][a-z0-9]+)*))?$",
             Pattern.CASE_INSENSITIVE);
 
-    /** Maven qualifier ranks; the empty string stands for a release. Unknown qualifiers rank after "sp". */
-    private static final Map<String, Integer> MAVEN_QUALIFIERS = Map.ofEntries(
-            Map.entry("alpha", 0), Map.entry("a", 0),
-            Map.entry("beta", 1), Map.entry("b", 1),
-            Map.entry("milestone", 2), Map.entry("m", 2),
-            Map.entry("rc", 3), Map.entry("cr", 3),
-            Map.entry("snapshot", 4),
-            Map.entry("", 5), Map.entry("ga", 5), Map.entry("final", 5), Map.entry("release", 5),
-            Map.entry("sp", 6));
-    private static final int MAVEN_RELEASE_RANK = 5;
-    private static final int MAVEN_UNKNOWN_RANK = 7;
-
-    private VersionComparator() {
+    private VersionOrder() {
     }
 
-    /**
-     * Compares two versions of a package in the given ecosystem.
-     *
-     * @return a negative number if {@code v1} is older, zero if both name the same version,
-     *         a positive number if {@code v1} is newer
-     */
+    public static boolean isPythonVersion(String version) {
+        return version != null && PEP440.matcher(version).matches();
+    }
+
+    public static boolean isNpmVersion(String version) {
+        return version != null && NPM_LOCK_VERSION.matcher(version).matches();
+    }
+
+    /** Returns a negative number for an older left version, zero for equal precedence, or a positive number. */
     public static int compare(String ecosystem, String v1, String v2) {
         String a = v1.trim();
         String b = v2.trim();
@@ -63,21 +48,22 @@ public final class VersionComparator {
             return 0;
         }
         String eco = ecosystem == null ? "" : ecosystem.toLowerCase(Locale.ROOT);
-        Integer result = switch (eco) {
+        return switch (eco) {
             case "npm" -> compareSemver(a, b);
-            case "pypi" -> comparePep440(a, b);
-            default -> null;
+            case "pypi", "python" -> comparePep440(a, b);
+            default -> compareMaven(a, b);
         };
-        return result != null ? result : compareMaven(a, b);
     }
 
     // ---------------------------------------------------------------- npm (SemVer 2.0.0)
 
-    private static Integer compareSemver(String a, String b) {
+    private static int compareSemver(String a, String b) {
         Matcher ma = SEMVER.matcher(a);
         Matcher mb = SEMVER.matcher(b);
-        if (!ma.matches() || !mb.matches()) {
-            return null;
+        boolean validA = ma.matches();
+        boolean validB = mb.matches();
+        if (!validA || !validB) {
+            return compareFallback(a, b, validA, validB);
         }
         for (int group = 1; group <= 3; group++) {
             int cmp = compareNumeric(orZero(ma.group(group)), orZero(mb.group(group)));
@@ -113,16 +99,16 @@ public final class VersionComparator {
 
     // ---------------------------------------------------------------- PyPI (PEP 440)
 
-    private static Integer comparePep440(String a, String b) {
+    private static int comparePep440(String a, String b) {
         Pep440 pa = Pep440.parse(a);
         Pep440 pb = Pep440.parse(b);
         if (pa == null || pb == null) {
-            return null;
+            return compareFallback(a, b, pa != null, pb != null);
         }
         return pa.compareTo(pb);
     }
 
-    private record Pep440(long epoch, List<String> release, int preRank, String preNumber,
+    private record Pep440(String epoch, List<String> release, int preRank, String preNumber,
                           String postNumber, String devNumber, String local) implements Comparable<Pep440> {
 
         /** Rank of a version with no pre-release, so that it sorts after a, b and rc. */
@@ -135,10 +121,7 @@ public final class VersionComparator {
             if (!m.matches()) {
                 return null;
             }
-            List<String> release = new ArrayList<>(List.of(m.group(2).split("\\.")));
-            while (release.size() > 1 && isZero(release.get(release.size() - 1))) {
-                release.remove(release.size() - 1);
-            }
+            List<String> release = List.of(m.group(2).split("\\."));
             String preLetter = m.group(3) == null ? null : m.group(3).toLowerCase(Locale.ROOT);
             String post = m.group(5) != null ? m.group(5) : (m.group(6) != null ? orZero(m.group(7)) : null);
             String dev = m.group(8) != null ? orZero(m.group(9)) : null;
@@ -153,14 +136,14 @@ public final class VersionComparator {
                 preRank = (post == null && dev != null) ? DEV_ONLY : FINAL;
             }
             return new Pep440(
-                    m.group(1) == null ? 0 : Long.parseLong(m.group(1)),
+                    orZero(m.group(1)),
                     release, preRank, orZero(m.group(4)), post, dev,
                     m.group(10) == null ? null : m.group(10).toLowerCase(Locale.ROOT));
         }
 
         @Override
         public int compareTo(Pep440 other) {
-            int cmp = Long.compare(epoch, other.epoch);
+            int cmp = compareNumeric(epoch, other.epoch);
             if (cmp != 0) {
                 return cmp;
             }
@@ -225,83 +208,14 @@ public final class VersionComparator {
         }
     }
 
-    // ---------------------------------------------------------------- Maven and fallback
-
     private static int compareMaven(String a, String b) {
-        List<String> ia = mavenItems(a);
-        List<String> ib = mavenItems(b);
-        for (int i = 0; i < Math.max(ia.size(), ib.size()); i++) {
-            String x = i < ia.size() ? ia.get(i) : null;
-            String y = i < ib.size() ? ib.get(i) : null;
-            int cmp = compareMavenItem(x, y);
-            if (cmp != 0) {
-                return cmp;
-            }
-        }
-        return 0;
+        return new ComparableVersion(a).compareTo(new ComparableVersion(b));
     }
 
-    /** Splits a version into numeric and qualifier items and drops trailing release-equivalent items. */
-    private static List<String> mavenItems(String version) {
-        List<String> items = new ArrayList<>();
-        String lower = version.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("v") && lower.length() > 1 && Character.isDigit(lower.charAt(1))) {
-            lower = lower.substring(1);
-        }
-        StringBuilder current = new StringBuilder();
-        for (int i = 0; i < lower.length(); i++) {
-            char c = lower.charAt(i);
-            boolean separator = c == '.' || c == '-' || c == '_' || c == '+';
-            boolean kindChange = current.length() > 0
-                    && Character.isDigit(c) != Character.isDigit(current.charAt(current.length() - 1));
-            if (separator || kindChange) {
-                if (current.length() > 0) {
-                    items.add(current.toString());
-                    current.setLength(0);
-                }
-                if (separator) {
-                    continue;
-                }
-            }
-            current.append(c);
-        }
-        if (current.length() > 0) {
-            items.add(current.toString());
-        }
-        while (!items.isEmpty() && compareMavenItem(items.get(items.size() - 1), null) == 0) {
-            items.remove(items.size() - 1);
-        }
-        return items;
+    /** Keep invalid versions below valid versions so mixed inputs still have a total order. */
+    private static int compareFallback(String a, String b, boolean validA, boolean validB) {
+        return validA != validB ? Boolean.compare(validA, validB) : compareMaven(a, b);
     }
-
-    /** Compares two items; {@code null} stands for a missing item (0 or a release). */
-    private static int compareMavenItem(String x, String y) {
-        if (x == null && y == null) {
-            return 0;
-        }
-        if (x == null) {
-            return -compareMavenItem(y, null);
-        }
-        boolean numX = isDigits(x);
-        if (y == null) {
-            return numX ? compareNumeric(x, "0") : Integer.compare(qualifierRank(x), MAVEN_RELEASE_RANK);
-        }
-        boolean numY = isDigits(y);
-        if (numX && numY) {
-            return compareNumeric(x, y);
-        }
-        if (numX != numY) {
-            return numX ? 1 : -1; // a number is newer than a qualifier: 1.0.1 > 1.0-sp
-        }
-        int cmp = Integer.compare(qualifierRank(x), qualifierRank(y));
-        return cmp != 0 ? cmp : Integer.signum(x.compareTo(y));
-    }
-
-    private static int qualifierRank(String qualifier) {
-        return MAVEN_QUALIFIERS.getOrDefault(qualifier, MAVEN_UNKNOWN_RANK);
-    }
-
-    // ---------------------------------------------------------------- helpers
 
     /** Compares digit strings of any length without overflow. */
     private static int compareNumeric(String a, String b) {
@@ -329,10 +243,6 @@ public final class VersionComparator {
             }
         }
         return true;
-    }
-
-    private static boolean isZero(String digits) {
-        return stripLeadingZeros(digits).equals("0");
     }
 
     private static String orZero(String digits) {

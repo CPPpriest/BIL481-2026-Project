@@ -17,6 +17,8 @@ import java.nio.file.Path;
 /** Reads JSON metadata and the YAML policy through Jackson's tree model. */
 public final class JacksonParser {
 
+    private static final int MAX_POLICY_SIZE = 1024 * 1024;
+
     private static final ObjectReader JSON_READER = treeReader(new JsonFactory());
     private static final ObjectReader YAML_READER = treeReader(new YAMLFactory());
 
@@ -43,6 +45,9 @@ public final class JacksonParser {
      * @throws IOException if the file cannot be read or has invalid policy YAML
      */
     public static ObjectNode readPolicy(Path policyPath) throws IOException {
+        if (!Files.isRegularFile(policyPath) || Files.size(policyPath) > MAX_POLICY_SIZE) {
+            throw new IOException("Policy must be a regular file no larger than 1 MiB.");
+        }
         try (Reader input = new UnicodeReader(Files.newInputStream(policyPath))) {
             return requirePolicyMapping(YAML_READER.readTree(input));
         }
@@ -54,6 +59,9 @@ public final class JacksonParser {
      * @throws IOException if the input is not a single valid mapping with unique keys
      */
     public static ObjectNode parsePolicy(String content) throws IOException {
+        if (content.length() > MAX_POLICY_SIZE) {
+            throw new IOException("Policy exceeds the 1 MiB size limit.");
+        }
         return requirePolicyMapping(YAML_READER.readTree(content));
     }
 

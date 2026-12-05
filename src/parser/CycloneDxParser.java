@@ -1,44 +1,40 @@
 package parser;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import core.PackageId;
+import core.VersionOrder;
 
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.Set;
 
 /**
- * Parses CycloneDX JSON SBOM files (primarily for Maven dependencies).
- *
- * <p>Components are read recursively, including nested {@code components}. The ecosystem and name
- * come from the component's package URL: {@code pkg:maven/group/artifact@1.0} becomes Maven
- * {@code group:artifact}, {@code pkg:npm/%40scope/name@1.0} becomes npm {@code @scope/name}, and
- * {@code pkg:pypi/name@1.0} becomes PyPI {@code name}. Components whose package URL names another
- * ecosystem are skipped, since the engines cover npm, PyPI and Maven only. A component without a
- * package URL is treated as Maven ({@code group:name}).
+ * Reads CycloneDX JSON components from Maven, npm and PyPI, including nested components.
+ * Package URLs supply registry coordinates and can supply the version when omitted.
  */
 public class CycloneDxParser implements LockfileParser {
 
-    private static final Comparator<PackageId> ORDER = Comparator.comparing(PackageId::ecosystem)
-            .thenComparing(PackageId::name)
-            .thenComparing(PackageId::version);
-
-    private final ObjectMapper objectMapper;
+    private final ObjectReader reader;
 
     public CycloneDxParser() {
         this(new ObjectMapper());
     }
 
     public CycloneDxParser(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+        this.reader = objectMapper.reader().with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
+                DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     }
 
     @Override
@@ -54,87 +50,98 @@ public class CycloneDxParser implements LockfileParser {
 
     @Override
     public List<PackageId> parse(String content) {
-        return List.copyOf(read(content).keySet());
+        return componentsAndLicenses(content).keySet().stream()
+                .sorted(Comparator.comparing(PackageId::ecosystem)
+                        .thenComparing(PackageId::name)
+                        .thenComparing(PackageId::version))
+                .toList();
+    }
+
+    @Override
+    public List<PackageId> parse(String fileName, String content) {
+        if (content.isBlank()) {
+            throw new IllegalArgumentException("Empty CycloneDX SBOM");
+        }
+        return parse(content);
     }
 
     @Override
     public Map<PackageId, String> declaredLicenses(String content) {
-        Map<PackageId, String> licenses = new LinkedHashMap<>();
-        read(content).forEach((pkg, license) -> {
-            if (license != null) {
-                licenses.put(pkg, license);
+        Map<PackageId, String> declared = new LinkedHashMap<>();
+        componentsAndLicenses(content).forEach((pkg, licenses) -> {
+            if (licenses.size() == 1) {
+                declared.put(pkg, licenses.iterator().next());
             }
         });
-        return licenses;
+        return declared;
     }
 
-    /** Returns each package, in deterministic order, with its declared license or {@code null}. */
-    private Map<PackageId, String> read(String content) {
-        Map<PackageId, String> packages = new TreeMap<>(ORDER);
+    private Map<PackageId, Set<String>> componentsAndLicenses(String content) {
         if (content == null || content.isBlank()) {
-            return packages;
+            return Map.of();
         }
-        JsonNode root;
         try {
-            root = objectMapper.readTree(content);
+            JsonNode root = reader.readTree(content);
+            if (!root.isObject() || (!root.has("components") && !"CycloneDX".equals(root.path("bomFormat").asText()))) {
+                throw new IllegalArgumentException("Expected a CycloneDX JSON SBOM.");
+            }
+            JsonNode components = root.get("components");
+            if (components == null) {
+                return Map.of();
+            }
+            if (!components.isArray()) {
+                throw new IllegalArgumentException("CycloneDX 'components' must be an array.");
+            }
+            Map<PackageId, Set<String>> packages = new LinkedHashMap<>();
+            ArrayDeque<JsonNode> pending = new ArrayDeque<>();
+            components.forEach(pending::addLast);
+            while (!pending.isEmpty()) {
+                JsonNode comp = pending.removeFirst();
+                JsonNode children = comp.path("components");
+                if (children.isArray()) {
+                    children.forEach(pending::addLast);
+                }
+                PackageId pkg = componentId(comp);
+                if (pkg != null && pkg.hasRegistryName() && pkg.hasResolvedVersion()) {
+                    Set<String> declarations = packages.computeIfAbsent(pkg, ignored -> new LinkedHashSet<>());
+                    String license = declaredLicense(comp.path("licenses"));
+                    if (license != null) {
+                        declarations.add(license);
+                    }
+                }
+            }
+            return packages;
         } catch (IOException e) {
             throw new IllegalArgumentException("Failed to parse CycloneDX SBOM JSON", e);
         }
-        collect(root.path("components"), packages); // "" marks a package without a declared license
-        packages.replaceAll((pkg, license) -> license.isEmpty() ? null : license);
-        return packages;
     }
 
-    private void collect(JsonNode components, Map<PackageId, String> target) {
-        if (!components.isArray()) {
-            return;
-        }
-        for (JsonNode comp : components) {
-            PackageId pkg = toPackageId(comp);
-            if (pkg != null) {
-                String license = declaredLicense(comp.path("licenses"));
-                // Keep the first declaration if the same package is listed twice.
-                target.merge(pkg, license == null ? "" : license, (old, ignored) -> old);
-            }
-            collect(comp.path("components"), target);
-        }
-    }
-
-    private PackageId toPackageId(JsonNode comp) {
-        String name = text(comp, "name");
-        String group = text(comp, "group");
-        String version = text(comp, "version");
-        String purl = text(comp, "purl");
-
-        if (!purl.isEmpty()) {
-            Purl parsed = Purl.parse(purl);
-            if (parsed == null) {
-                return null;
-            }
-            String ecosystem = switch (parsed.type()) {
-                case "maven" -> "Maven";
-                case "npm" -> "npm";
-                case "pypi" -> "PyPI";
-                default -> null;
-            };
-            if (ecosystem == null) {
-                return null;
-            }
-            name = switch (ecosystem) {
-                case "Maven" -> parsed.namespace().isEmpty() ? parsed.name() : parsed.namespace() + ":" + parsed.name();
-                case "npm" -> parsed.namespace().isEmpty() ? parsed.name() : parsed.namespace() + "/" + parsed.name();
-                default -> parsed.name();
-            };
-            if (version.isEmpty()) {
-                version = parsed.version();
-            }
-            return name.isEmpty() || version.isEmpty() ? null : new PackageId(ecosystem, name, version);
+    private PackageId componentId(JsonNode component) {
+        String version = text(component, "version");
+        String purl = text(component, "purl");
+        if (purl.isEmpty()) {
+            String group = text(component, "group");
+            String name = text(component, "name");
+            return group.isEmpty() || name.isEmpty() ? null : new PackageId("Maven", group + ":" + name, version);
         }
 
-        if (name.isEmpty() || version.isEmpty()) {
+        Purl coordinate = Purl.parse(purl);
+        if (coordinate == null) {
             return null;
         }
-        return new PackageId("Maven", group.isEmpty() ? name : group + ":" + name, version);
+        if (version.isEmpty()) {
+            version = coordinate.version();
+        }
+        String name = coordinate.name();
+        String namespace = coordinate.namespace();
+        return switch (coordinate.type()) {
+            case "npm" -> VersionOrder.isNpmVersion(version)
+                    ? new PackageId("npm", namespace.isEmpty() ? name : namespace + "/" + name, version) : null;
+            case "pypi" -> namespace.isEmpty() && VersionOrder.isPythonVersion(version)
+                    ? new PackageId("PyPI", name, version) : null;
+            case "maven" -> namespace.isEmpty() ? null : new PackageId("Maven", namespace + ":" + name, version);
+            default -> null;
+        };
     }
 
     /**

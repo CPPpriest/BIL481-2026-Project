@@ -9,6 +9,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PyPiLockfileParserTest {
 
@@ -35,14 +36,66 @@ class PyPiLockfileParserTest {
                 numpy
                 """;
 
-        // Unpinned entries have no version to scan: they are reported as warnings only (FR-1.2).
-        List<PackageId> packages = parser.parse(requirements);
-        assertEquals(List.of(new PackageId("PyPI", "requests", "2.31.0")), packages);
+        assertEquals(List.of(new PackageId("PyPI", "requests", "2.31.0")), parser.parse(requirements));
+        List<PackageId> packages = parser.parse("requirements.txt", requirements);
+        assertEquals(List.of(
+                new PackageId("PyPI", "flask", "UNPINNED"),
+                new PackageId("PyPI", "numpy", "UNPINNED"),
+                new PackageId("PyPI", "requests", "2.31.0")
+        ), packages);
 
         List<Finding> warnings = parser.collectWarnings(requirements);
-        assertEquals(List.of("UNPINNED-flask", "UNPINNED-numpy"), warnings.stream().map(Finding::id).toList());
+        assertEquals(3, warnings.size());
+        assertTrue(warnings.stream().anyMatch(f -> f.id().equals("REQUIREMENTS-INCLUDE")));
         assertTrue(warnings.stream().allMatch(f -> "WARN".equals(f.severity()) && "PARSER".equals(f.category())));
     }
+
+    @Test
+    void parse_readsPoetryAndUvTomlPackageBlocks() {
+        PyPiLockfileParser parser = new PyPiLockfileParser();
+
+        String poetryLock = """
+                [[package]]
+                name = "requests"
+                version = "2.31.0"
+
+                [package.dependencies]
+                urllib3 = ">=1.21.1"
+
+                [[package]]
+                name = "urllib3"
+                version = "2.2.1"
+                """;
+
+        List<PackageId> packages = parser.parse(poetryLock);
+        assertEquals(List.of(
+                new PackageId("PyPI", "requests", "2.31.0"),
+                new PackageId("PyPI", "urllib3", "2.2.1")
+        ), packages);
+        assertTrue(parser.collectWarnings(poetryLock).isEmpty());
+    }
+    @Test
+    void detectsIncompleteRequirementsAndReadsStructuredToml() {
+        var parser = new PyPiLockfileParser();
+        String requirements = """
+                flask==3.*
+                first @ https://example.invalid/first
+                uvicorn[standard]==0.30.0 --hash=sha256:a1
+                """;
+        var packages = parser.parse("requirements-dedicated.txt", requirements);
+        assertEquals(List.of("UNPINNED", "UNPINNED", "0.30.0"),
+                packages.stream().map(PackageId::version).toList());
+        assertEquals(2, parser.collectWarnings("requirements-dedicated.txt", requirements).size());
+        assertTrue(parser.supports("tools/requirements-dev.txt"));
+        assertEquals(List.of(new PackageId("PyPI", "example", "1.2.0")), parser.parse("uv.lock", """
+                version = 1
+                [[package]] # TOML comment
+                name = 'example'
+                version = '1.2.0'
+                """));
+        assertThrows(IllegalArgumentException.class, () -> parser.parse("poetry.lock", "[[package]"));
+    }
+
 
     @Test
     void parse_handlesExtrasHashesContinuationsAndInlineComments() {
@@ -80,33 +133,8 @@ class PyPiLockfileParserTest {
                 """;
 
         assertTrue(parser.parse(requirements).isEmpty());
-        assertEquals(List.of("UNPINNED-django", "UNPINNED-mylib", "UNPINNED-./vendor/local_pkg"),
+        assertEquals(List.of("UNPINNED-django", "UNPINNED-mylib", "REQUIREMENTS-UNRESOLVED"),
                 parser.collectWarnings(requirements).stream().map(Finding::id).toList());
-    }
-
-    @Test
-    void parse_readsPoetryAndUvTomlPackageBlocks() {
-        PyPiLockfileParser parser = new PyPiLockfileParser();
-
-        String poetryLock = """
-                [[package]]
-                name = "requests"
-                version = "2.31.0"
-
-                [package.dependencies]
-                urllib3 = ">=1.21.1"
-
-                [[package]]
-                name = "urllib3"
-                version = "2.2.1"
-                """;
-
-        List<PackageId> packages = parser.parse(poetryLock);
-        assertEquals(List.of(
-                new PackageId("PyPI", "requests", "2.31.0"),
-                new PackageId("PyPI", "urllib3", "2.2.1")
-        ), packages);
-        assertTrue(parser.collectWarnings(poetryLock).isEmpty());
     }
 
     @Test

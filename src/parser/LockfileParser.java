@@ -18,28 +18,30 @@ public interface LockfileParser {
 
     /**
      * Parses raw lockfile content into a deterministic list of resolved packages.
-     * Only entries with an exact version are returned; entries that cannot be resolved to a
-     * registry version are skipped (and reported by {@link #collectWarnings(String)} where relevant).
-     *
-     * @throws IllegalArgumentException if the content is malformed
      */
     List<PackageId> parse(String content);
+
+    /** Parses by file name and can include unresolved names for the scan's name checks. */
+    default List<PackageId> parse(String fileName, String content) {
+        return parse(content);
+    }
+
+    default List<Finding> collectWarnings(String fileName, String content) {
+        return collectWarnings(content);
+    }
+
+    /**
+     * Returns licenses supplied by the lockfile or SBOM. The license engine can evaluate these
+     * declarations even in offline scans.
+     */
+    default Map<PackageId, String> declaredLicenses(String content) {
+        return Map.of();
+    }
 
     /**
      * Optional parser-level warnings (e.g., unpinned requirements.txt dependencies in FR-1.2).
      */
     default List<Finding> collectWarnings(String content) {
         return List.of();
-    }
-
-    /**
-     * Licenses declared in the file itself, keyed by the packages returned by {@link #parse(String)}
-     * (for example the {@code licenses} of a CycloneDX component or the {@code license} field of an
-     * npm lockfile entry). Packages without a declared license are absent from the map.
-     * The license engine prefers these over the cache and registry lookups, so offline scans can
-     * still evaluate them (UC-2).
-     */
-    default Map<PackageId, String> declaredLicenses(String content) {
-        return Map.of();
     }
 }

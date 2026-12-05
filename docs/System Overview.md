@@ -1,64 +1,55 @@
 # 2. System Overview
 
-## 2.1 Brief Project Description
+## 2.1 Project scope
 
-yztr (Yazılım Tedarik Zinciri Risk Tarayıcısı, Software Supply Chain Risk Scanner) is a Java command-line tool and GitHub Action that reviews the dependency changes of a pull request. Code changes are reviewed in pull requests, but lockfile changes rarely are, so a single pull request can bring in a known vulnerability, a license the project cannot ship, or a look-alike of a popular package. yztr reads the dependency files at the base and head of the pull request (npm `package-lock.json`, PyPI `poetry.lock`, `uv.lock` and pinned `requirements.txt`, Maven through a CycloneDX SBOM), works out which packages were added, upgraded or downgraded, and checks only those packages.
+yztr (Yazılım Tedarik Zinciri Risk Tarayıcısı, Software Supply Chain Risk Scanner) runs as a command-line tool and GitHub Action for reviewing dependency changes between two Git refs. It reads npm `package-lock.json`, PyPI `poetry.lock`, `uv.lock` and pinned `requirements.txt`, and CycloneDX JSON SBOMs for Maven. The scanner flags known vulnerabilities, license incompatibilities, and look-alike or missing npm and PyPI packages.
 
-Each changed package goes through three checks: known vulnerabilities from OSV.dev (UC-1), SPDX license compatibility with the project's license and distribution mode (UC-2), and typosquatting or non-existent package names on npm and PyPI (UC-3). A version-controlled policy file, `yztr-policy.yml`, sets the BLOCK and WARN thresholds and time-limited suppressions (UC-4). The result is one Markdown comment on the pull request, updated in place, and an exit code (0, 1 or 2) that lets CI block the merge. The goals are to combine the three checks in one free tool that also works on private repositories, to keep scans usable offline through a local cache, and to produce the same output for the same inputs.
+The CLI produces JSON and Markdown and returns `0` for a pass, `1` for a policy block, or `2` for a tool or input error. The GitHub workflow publishes or updates a single marked PR comment. It writes the report to the job summary for fork PRs and permission errors (HTTP 403).
 
-## 2.2 System Architecture
+## 2.2 Architecture
 
-yztr uses a **layered architecture**, and the scan itself runs as a **pipeline** driven by one orchestrator. It is not a client-server or microservice system: each run is a short-lived process on the developer's machine or on a GitHub-hosted runner. The Java code is a single Maven module packaged as one executable JAR, and each component in Figure 1 is a top-level Java package such as `parser` or `diff`. Production code is in `src/<package>/`, tests are in `test/<package>/`, and bundled data such as the popular-package lists is in `resources/`; the `pom.xml` at the repository root points Maven at these folders.
+The root `pom.xml` builds Java packages from `src/`, tests from `test/`, and package-name snapshots from `resources/`. Maven packages them as a single executable `target/yztr.jar`. The CLI is the entry point for a layered scan pipeline. The orchestrator runs the checks, the risk engines use shared models and metadata clients, and the policy and report components evaluate and render their findings.
 
-![Figure 1: UML component diagram of the yztr system architecture](diagrams/component-diagram.png)
+![Layered component diagram for yztr](diagrams/component-diagram.png)
 
-*Figure 1: UML component diagram of the yztr system architecture (source: [`diagrams/component-diagram.svg`](diagrams/component-diagram.svg)).*
+*Figure 1. yztr component diagram. [Editable diagram](diagrams/component-diagram.svg)*
 
-| Layer | Component | Package | Responsibility | Requirements |
-| --- | --- | --- | --- | --- |
-| Entry points | GitHub Action Wrapper | `action.yml` | Runs `yztr diff` on every pull request and keeps a single report comment up to date | FR-8.1 |
-| Entry points | CLI | `cli` | Parses commands and options, starts the scan, returns the exit code | FR-7.1 |
-| Application | Scan Orchestrator | `orchestrator` | Runs the pipeline steps in order, passes licenses declared in the dependency files to the License Engine, and collects the findings | — |
-| Analysis core | Dependency Parser | `parser` | Reads lockfiles and SBOM files into package lists and their declared licenses, and warns about unpinned `requirements.txt` lines; shared JSON/YAML reading | FR-1.1, FR-1.2 |
-| Analysis core | Diff Analyzer | `diff` | Reads the base and head files with `git show` and classifies each package as added, removed, upgraded, downgraded or unchanged, ordering versions by each ecosystem's rules (SemVer for npm, PEP 440 for PyPI, Maven version ordering) | FR-2.1 |
-| Analysis core | Vulnerability Engine | `vuln` | Matches package versions against OSV.dev advisories and merges CVE, GHSA and PYSEC identifiers | UC-1, FR-3.1 |
-| Analysis core | License Engine | `license` | Normalizes licenses to SPDX and evaluates compatibility with the project license | UC-2, FR-4.1, FR-4.2 |
-| Analysis core | Typosquatting Engine | `typosquat` | Compares names with the 15,000 most popular packages and flags names missing from the registry | UC-3, FR-5.1, FR-5.2 |
-| Analysis core | Policy Engine | `policy` | Applies thresholds and suppressions from `yztr-policy.yml` and decides whether the scan blocks | UC-4, FR-6.1, FR-7.1 |
-| Analysis core | Report Generator | `report` | Renders the findings as Markdown and JSON | FR-8.1, NFR-4 |
-| Model | Core Model | `core` | Shared immutable data types such as `PackageId` and `Finding` | — |
-| Infrastructure | Metadata Cache | `cache` | Stores OSV.dev responses and registry metadata in a file-backed H2 database | NFR-1 |
-| Infrastructure | HTTP Client | JDK `java.net.http` | The only path to OSV.dev and the package registries | NFR-5 |
+| Component | Path | Responsibility | Requirements |
+| --- | --- | --- | --- |
+| GitHub integration | `.github/workflows/ci.yml`, `action.yml` | A read-only build job runs the scan. A separate job publishes the report using PR write access. The composite action runs a built CLI with explicit file paths. | FR-8.1 |
+| CLI | `src/cli/` | Validates arguments and Git refs and returns the exit code. | FR-7.1 |
+| Orchestrator | `src/orchestrator/` | Selects parsers, coordinates the scan, and combines findings. | |
+| Parsers | `src/parser/` | Read dependency files and the licenses declared in npm lockfiles or CycloneDX SBOMs. Shared readers load JSON metadata and YAML policy. | FR-1.1, FR-1.2 |
+| Diff analyzer | `src/diff/` | Reads committed Git blobs and classifies added, removed, upgraded, downgraded, and unchanged versions. It pairs remaining installed versions newest to newest and uses SemVer, PEP 440, or Maven version ordering. | FR-2.1 |
+| Vulnerability engine | `src/vuln/` | Queries all OSV pages, joins advisory aliases, and classifies available CVSS scores. When there is no valid score it uses the advisory label or HIGH if the label is absent or unrecognized. | UC-1, FR-3.1 |
+| License engine | `src/license/` | Checks SPDX declarations against built-in compatibility rules for the project license and distribution mode. Missing metadata is reported as UNKNOWN. Unverified SPDX expressions require review. | UC-2, FR-4.1, FR-4.2 |
+| Typosquatting engine | `src/typosquat/` | Checks added npm and PyPI packages against bundled name snapshots and warns on an online registry HTTP 404. | UC-3, FR-5.1, FR-5.2 |
+| Policy engine | `src/policy/` | Applies suppressions before classifying findings as BLOCK, WARN, or INFO. | UC-4, FR-6.1, FR-7.1 |
+| Report generator | `src/report/` | Produces sorted JSON and Markdown carrying each finding’s policy decision. | FR-8.1, NFR-4 |
+| Models and local cache | `src/core/`, `src/cache/` | Define shared records and persist OSV payloads and resolved SPDX licenses in embedded H2. | NFR-1, NFR-4 |
 
-The architecture follows four rules:
+1. The CLI validates both refs and accepts explicit `--files` or discovers supported paths with `--changed-files`.
+2. The orchestrator loads `yztr-policy.yml`, parses the dependency files at each ref, and records parser warnings such as unpinned entries in `requirements.txt`.
+3. OSV and license checks run for added, upgraded, and downgraded dependencies. The license engine can use an SPDX identifier or expression declared in an npm lockfile or CycloneDX SBOM. Typosquatting and registry existence checks cover newly introduced npm and PyPI package names.
+4. The policy engine first applies the matching suppression through its expiry date in UTC and records its expiry and any reason. It applies `block_threshold` before `warn_threshold` for the remaining findings. Unsuppressed findings below both thresholds remain visible as INFO.
+5. The report generator renders JSON and Markdown. With `--json-out` or `--md-out` the CLI saves the corresponding report. When `--md-out` is omitted the CLI prints Markdown. The GitHub workflow records the gate status, attaches the full reports, and grants comment write access only to the publishing job. The gate reads the policy from the target branch, including the earlier extensionless filename during migration. It uses default settings if that branch has no policy file.
 
-- **Dependencies point downward.** A component may use components in its own layer or a lower layer, never a higher one. `core` depends on no other yztr package.
-- **The risk engines are independent.** The vulnerability, license and typosquatting engines do not call each other. Each sits behind a small interface (for example `VulnerabilityEngine.evaluate(PackageId, boolean offlineMode)`) and returns a `List<Finding>`, so a new check can be added without changing the existing ones.
-- **Only the orchestrator knows the whole pipeline.** The CLI contains no scanning logic, and the engines contain no policy or reporting logic.
-- **Network and storage stay in the infrastructure layer.** In offline mode the engines use only the cache and make no network request. In tests, WireMock replaces OSV.dev and the registries, and a temporary H2 database replaces the cache.
+The CLI delegates scanning to the orchestrator. Vulnerability, license, and name engines run independently and return findings for the policy engine. The shared models in `src/core/` include the version ordering used by the parsers, diff, and OSV integration.
 
-A run of `yztr diff --base <ref> --head <ref>` passes through the components in this order:
+Online requests use package identifiers and version information for public metadata lookups. Offline scans reuse cached advisory and license metadata, compare names against the bundled lists, and skip registry existence checks. The same inputs, metadata, and suppression date produce the same JSON.
 
-1. The **CLI** parses the arguments and calls the **Scan Orchestrator**.
-2. The **Diff Analyzer** reads the dependency files of both refs with `git show`, the **Dependency Parser** turns them into package lists, and the Diff Analyzer classifies the changed packages. A ref that does not name a commit is a tool error.
-3. The **Vulnerability Engine** and **License Engine** evaluate every added, upgraded or downgraded package; the License Engine uses a license declared in the lockfile or SBOM when there is one. The **Typosquatting Engine** evaluates every added npm or PyPI package.
-4. The **Policy Engine** applies `yztr-policy.yml`: it marks findings that have an unexpired suppression and compares the remaining findings with the BLOCK and WARN thresholds.
-5. The **Report Generator** writes the Markdown and JSON reports, and the CLI exits with 0 (no blocking finding), 1 (BLOCK threshold reached) or 2 (tool error).
-6. In CI, the **GitHub Action Wrapper** posts the Markdown report as the pull request comment or updates the existing one.
+## 2.3 Technology and bundled data
 
-## 2.3 Technology Stack
+| Area | Technology |
+| --- | --- |
+| Runtime and build | Java 21, Maven, Maven Shade |
+| CLI and readers | picocli, Jackson JSON and YAML, Tomlj for Poetry and uv locks, in-project npm and SBOM readers, and Maven version ordering |
+| CVSS classification | CVSS Calculator for OSV CVSS 2.0, 3.x, and 4.0 vectors |
+| Network and storage | JDK `HttpClient`, OSV and public registry APIs, embedded H2 |
+| Testing | JUnit 5, JDK `HttpServer` fixtures, injected registry checks, and JaCoCo |
+| GitHub | Git CLI, GitHub Actions, GitHub REST API |
 
-yztr has no web frontend and no server. Its user interfaces are the command-line output and the Markdown comment on the pull request.
+The offline name lists contain 15,000 unique names per ecosystem. The scanner uses adjacent transpositions as one edit, caps distance at one for reference names shorter than four characters, and otherwise uses a maximum of two. It picks the lexicographically first normalized name when the closest matches tie. PyPI names are normalized according to PEP 503.
 
-| Area | Technology | Used for |
-| --- | --- | --- |
-| Language and runtime | Java 21 LTS | All application code |
-| Build | Maven 3.9, maven-shade-plugin | Dependency management, tests, one executable JAR (`target/yztr.jar`) |
-| CLI framework | picocli | Commands, options, help text, exit codes |
-| JSON and YAML | Jackson (`jackson-databind`, `jackson-dataformat-yaml`) | JSON lockfiles and SBOMs, OSV.dev responses, the `yztr-policy.yml` policy file; the TOML lockfiles `poetry.lock` and `uv.lock` are read by the parser's own line reader |
-| Local database | H2, embedded and file-backed, through JDBC | Cache of OSV.dev responses and registry metadata; data for offline scans |
-| HTTP | `java.net.http.HttpClient` from the JDK | Requests to OSV.dev and the package registries |
-| External data sources | OSV.dev API, npm and PyPI registry APIs | Vulnerability advisories and package metadata |
-| Version control integration | Git CLI (`git show`), GitHub Actions, GitHub REST API | Reading base and head files, running on pull requests, posting the report comment |
-| Testing | JUnit 5, WireMock, JaCoCo | Unit tests, simulated OSV.dev and registry responses, coverage reports |
-| Development environment | Eclipse with the Maven integration (m2e), GitHub | Coding, reviews, issue tracking |
+- `resources/top-npm.txt` contains the top 15,000 names by monthly downloads in the Ecosyste.ms npm index, retrieved 3 December 2026. The names-only snapshot is distributed under CC BY-SA 4.0. [Ecosyste.ms data and license](https://packages.ecosyste.ms/open-data)
+- `resources/top-pypi.txt` contains the first 15,000 projects by 30-day downloads from the Top PyPI Packages data updated 1 December 2026. [Top PyPI Packages](https://hugovk.dev/top-pypi-packages/)

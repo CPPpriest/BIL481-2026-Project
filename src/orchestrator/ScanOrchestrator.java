@@ -18,31 +18,20 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 
 /**
- * Coordinates the end-to-end supply chain risk scan pipeline across all engines.
- *
- * <p>For each lockfile, the base and head snapshots are read once with {@code git show}, parsed
- * and diffed. Added, upgraded and downgraded packages go through the vulnerability and license
- * engines; added packages also go through the typosquatting engine, since an upgrade does not
- * introduce a new name (UC-3). Licenses declared in the head lockfile or SBOM are passed to the
- * license engine.
+ * Coordinates the supply chain risk scan. Reads both lockfile snapshots from Git.
+ * Version changes go to the vulnerability and license engines. New package names
+ * also go to the typosquatting engine, and declared licenses go to the license engine.
  */
 public class ScanOrchestrator {
-
-    private static final Comparator<PackageId> PACKAGE_ORDER = Comparator
-            .comparing((PackageId p) -> p.ecosystem().toLowerCase(Locale.ROOT))
-            .thenComparing(PackageId::name)
-            .thenComparing(PackageId::version);
 
     private final List<LockfileParser> parsers;
     private final DiffAnalyzer diffAnalyzer;
@@ -72,12 +61,12 @@ public class ScanOrchestrator {
         this.clock = Objects.requireNonNull(clock);
     }
 
-    /**
-     * Scans the dependency changes between two Git refs.
-     *
-     * @throws IllegalArgumentException for an unsupported lockfile, a malformed lockfile, an unknown
-     *         Git ref or an invalid distribution mode (the CLI reports these with exit code 2)
-     */
+    public List<String> findChangedLockfiles(Path repoDir, String baseCommit, String headCommit) {
+        return diffAnalyzer.changedPaths(repoDir, baseCommit, headCommit).stream()
+                .filter(path -> resolveParser(path).isPresent())
+                .toList();
+    }
+
     public ScanResult runDiffScan(
             Path repoDir,
             String baseRef,
@@ -88,39 +77,45 @@ public class ScanOrchestrator {
 
         PolicyConfig policyConfig = policyEngine.loadPolicy(policyPath);
         List<Finding> allFindings = new ArrayList<>();
-        Set<PackageId> changedPackages = new TreeSet<>(PACKAGE_ORDER);
-        Set<PackageId> addedPackages = new TreeSet<>(PACKAGE_ORDER);
-        Map<PackageId, String> declaredLicenses = new HashMap<>();
+        Set<PackageId> changedPackages = new LinkedHashSet<>();
+        Set<PackageId> addedPackages = new LinkedHashSet<>();
+        Map<PackageId, String> declaredLicenses = new LinkedHashMap<>();
 
         for (String relativePath : lockfilePaths) {
             LockfileParser parser = resolveParser(relativePath)
                     .orElseThrow(() -> new IllegalArgumentException("Unsupported lockfile: " + relativePath));
 
-            Optional<String> baseContent = diffAnalyzer.readFileAtRef(repoDir, baseRef, relativePath);
-            Optional<String> headContent = diffAnalyzer.readFileAtRef(repoDir, headRef, relativePath);
-
-            headContent.ifPresent(content -> {
-                allFindings.addAll(parser.collectWarnings(content));
-                parser.declaredLicenses(content).forEach(declaredLicenses::putIfAbsent);
+            Optional<String> base = diffAnalyzer.readFileAtRef(repoDir, baseRef, relativePath);
+            Optional<String> head = diffAnalyzer.readFileAtRef(repoDir, headRef, relativePath);
+            if (base.isEmpty() && head.isEmpty()) {
+                throw new IllegalArgumentException("Dependency file is missing from both Git refs: " + relativePath);
+            }
+            head.ifPresent(content -> {
+                allFindings.addAll(parser.collectWarnings(relativePath, content));
+                parser.declaredLicenses(content).forEach((pkg, license) ->
+                        declaredLicenses.merge(pkg, license, (first, next) -> first.equals(next) ? first : ""));
             });
 
-            Map<PackageId, ChangeType> diff = diffAnalyzer.computeDiff(
-                    baseContent.map(parser::parse).orElse(List.of()),
-                    headContent.map(parser::parse).orElse(List.of()));
+            List<PackageId> basePackages = base.map(text -> parser.parse(relativePath, text)).orElse(List.of());
+            List<PackageId> headPackages = head.map(text -> parser.parse(relativePath, text)).orElse(List.of());
+            Set<String> baseNames = new LinkedHashSet<>();
+            basePackages.forEach(pkg -> baseNames.add(DiffAnalyzer.packageKey(pkg)));
+            Map<PackageId, ChangeType> diff = diffAnalyzer.computeDiff(basePackages, headPackages);
 
-            diff.forEach((pkg, change) -> {
-                switch (change) {
-                    case ADDED -> {
-                        changedPackages.add(pkg);
-                        addedPackages.add(pkg);
-                    }
-                    case UPGRADED, DOWNGRADED -> changedPackages.add(pkg);
-                    default -> { }
+            for (Map.Entry<PackageId, ChangeType> entry : diff.entrySet()) {
+                ChangeType change = entry.getValue();
+                if (change == ChangeType.ADDED || change == ChangeType.UPGRADED || change == ChangeType.DOWNGRADED) {
+                    changedPackages.add(entry.getKey());
                 }
-            });
+                if (change == ChangeType.ADDED && !baseNames.contains(DiffAnalyzer.packageKey(entry.getKey()))) {
+                    addedPackages.add(entry.getKey());
+                }
+            }
         }
 
-        List<PackageId> targets = List.copyOf(changedPackages);
+        List<PackageId> targets = changedPackages.stream()
+                .filter(pkg -> pkg.hasRegistryName() && pkg.hasResolvedVersion())
+                .toList();
 
         // 1. Vulnerability analysis (UC-1)
         for (PackageId pkg : targets) {
@@ -134,12 +129,13 @@ public class ScanOrchestrator {
                     pkg, Optional.ofNullable(declaredLicenses.get(pkg)), mode, policyConfig.projectLicense(), offline));
         }
 
-        // 3. Typosquatting & slopsquatting analysis of newly introduced names (UC-3)
+        // 3. Typosquatting & slopsquatting analysis (UC-3)
         allFindings.addAll(typosquattingEngine.analyze(
                 List.copyOf(addedPackages), policyConfig.typosquatThreshold(), offline));
 
         // 4. Policy thresholds & time-bounded suppressions (UC-4)
-        PolicyResult policyResult = policyEngine.evaluate(allFindings, policyConfig, LocalDate.now(clock));
+        List<Finding> uniqueFindings = List.copyOf(new LinkedHashSet<>(allFindings));
+        PolicyResult policyResult = policyEngine.evaluate(uniqueFindings, policyConfig, LocalDate.now(clock));
 
         // 5. Deterministic JSON & PR Markdown reports
         String jsonReport = reportGenerator.generateJson(policyResult);

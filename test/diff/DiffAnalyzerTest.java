@@ -98,6 +98,35 @@ class DiffAnalyzerTest {
         assertTrue(Files.exists(dirtyFile));
     }
 
+
+    @Test
+    void keepsEveryInstalledVersionAndUsesEcosystemOrdering() {
+        var analyzer = new DiffAnalyzer();
+        var unchanged = new PackageId("npm", "library", "1.0.0");
+        var old = new PackageId("npm", "library", "2.0.0");
+        var firstNew = new PackageId("npm", "library", "2.1.0");
+        var secondNew = new PackageId("npm", "library", "3.0.0");
+        var python = new PackageId("PyPI", "Sample_Pkg", "2.0");
+        var renamed = new PackageId("PyPI", "sample.pkg", "2.0");
+        var prerelease = new PackageId("npm", "pre", "2.0.0-rc.1");
+        var finalVersion = new PackageId("npm", "pre", "2.0.0");
+        var epochOld = new PackageId("PyPI", "epoch", "99.0");
+        var epochNew = new PackageId("PyPI", "epoch", "1!1.0");
+        var largeOld = new PackageId("npm", "large", "100000000000000000000.0.0");
+        var largeNew = new PackageId("npm", "large", "100000000000000000001.0.0");
+
+        var result = analyzer.computeDiff(List.of(unchanged, old, python, prerelease, epochOld, largeOld),
+                List.of(unchanged, firstNew, secondNew, renamed, finalVersion, epochNew, largeNew));
+
+        assertEquals(ChangeType.UNCHANGED, result.get(unchanged));
+        assertEquals(ChangeType.ADDED, result.get(firstNew));
+        assertEquals(ChangeType.UPGRADED, result.get(secondNew));
+        assertFalse(result.containsKey(old));
+        assertEquals(ChangeType.UNCHANGED, result.get(renamed));
+        assertEquals(ChangeType.UPGRADED, result.get(finalVersion));
+        assertEquals(ChangeType.UPGRADED, result.get(epochNew));
+        assertEquals(ChangeType.UPGRADED, result.get(largeNew));
+    }
     @Test
     void computeDiff_usesEcosystemVersionOrderingForPreReleases() {
         DiffAnalyzer analyzer = new DiffAnalyzer();

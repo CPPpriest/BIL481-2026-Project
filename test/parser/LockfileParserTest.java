@@ -98,6 +98,34 @@ class LockfileParserTest {
         assertTrue(parser.parse("").isEmpty());
         assertThrows(IllegalArgumentException.class, () -> parser.parse("{broken"));
     }
+    @Test
+    void detectsAmbiguousJsonAndResolvesNpmAliasesAndSbomCoordinates() {
+        var npm = new NpmLockfileParser();
+        assertThrows(IllegalArgumentException.class, () -> npm.parse("{\"packages\":{}, \"packages\":{}}"));
+        assertThrows(IllegalArgumentException.class, () -> npm.parse("{\"packages\":[]}"));
+        assertThrows(IllegalArgumentException.class, () -> npm.parse("{}{}"));
+        assertEquals(List.of(new PackageId("npm", "@scope/real", "1.0.0")), npm.parse("""
+                { "lockfileVersion": 1, "dependencies": {
+                    "alias": { "version": "npm:@scope/real@1.0.0" }
+                } }
+                """));
+
+        var sbom = new CycloneDxParser();
+        assertThrows(IllegalArgumentException.class, () -> sbom.parse("{\"components\":{}}"));
+        assertEquals(List.of(new PackageId("Maven", "example.pkg:project", "1.2.3"),
+                new PackageId("npm", "nested", "2.0.0")), sbom.parse("""
+                {
+                  "bomFormat": "CycloneDX",
+                  "components": [
+                    { "name": "project", "version": "1.2.3", "purl":"pkg:maven/example.pkg/project@1.2.3" },
+                    { "name": "other", "version": "1.2.3", "purl":"pkg:golang/example/other@1.2.3",
+                      "components": [{ "name": "nested", "version": "2.0.0", "purl":"pkg:npm/nested@2.0.0" }]
+                    }
+                  ]
+                }
+                """));
+    }
+
 
     @Test
     void npmParser_skipsWorkspaceAndLinkedPackagesAndKeepsNestedVersions() {
@@ -185,5 +213,21 @@ class LockfileParserTest {
                 new PackageId("Maven", "org.example:shaded", "2.0"), "MIT OR GPL-2.0-only",
                 new PackageId("npm", "@babel/core", "7.24.0"), "MIT AND (Custom License)"
         ), parser.declaredLicenses(sbomJson));
+    }
+
+    @Test
+    void retainsVersionEncodedOnlyInPurlAndUsesALaterLicenseDeclaration() {
+        var parser = new CycloneDxParser();
+        String sbom = """
+                {"components": [
+                  {"purl":"pkg:maven/example/pack@1.0"},
+                  {"purl":"pkg:maven/example/pack@1.0",
+                   "licenses":[{"license":{"id":"GPL-3.0-only"}}]},
+                  {"purl":"pkg:pypi/example@1.0%2Blocal"}
+                ]}
+                """;
+        var maven = new PackageId("Maven", "example:pack", "1.0");
+        assertEquals(List.of(maven, new PackageId("PyPI", "example", "1.0+local")), parser.parse(sbom));
+        assertEquals(Map.of(maven, "GPL-3.0-only"), parser.declaredLicenses(sbom));
     }
 }
