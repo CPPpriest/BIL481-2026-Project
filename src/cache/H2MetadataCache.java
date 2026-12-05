@@ -81,9 +81,7 @@ public class H2MetadataCache implements VulnerabilityCache {
      */
     public H2MetadataCache(Path dbFilePath) {
         this(
-                "jdbc:h2:file:" + Objects.requireNonNull(dbFilePath, "dbFilePath must not be null")
-                        .toAbsolutePath()
-                        .normalize(),
+                fileDatabaseUrl(dbFilePath),
                 DEFAULT_TTL,
                 Clock.systemUTC()
         );
@@ -100,6 +98,15 @@ public class H2MetadataCache implements VulnerabilityCache {
             throw new IllegalArgumentException("ttl must not be negative");
         }
         initSchema();
+    }
+
+    private static String fileDatabaseUrl(Path path) {
+        String normalized = Objects.requireNonNull(path, "dbFilePath must not be null")
+                .toAbsolutePath().normalize().toString();
+        if (normalized.indexOf(';') >= 0) {
+            throw new IllegalArgumentException("The cache path must not contain semicolons.");
+        }
+        return "jdbc:h2:file:" + normalized;
     }
 
     private void initSchema() {
@@ -137,26 +144,30 @@ public class H2MetadataCache implements VulnerabilityCache {
 
     private Optional<String> queryValidEntry(String sql, PackageId pkg) {
         try (Connection conn = openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            bindKey(ps, pkg);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    return Optional.empty();
-                }
-                String value = rs.getString(1);
-                long cachedAtMs = rs.getLong(2);
-                if (isExpired(cachedAtMs)) {
-                    return Optional.empty();
-                }
-                return Optional.ofNullable(value);
+            Optional<String> value = queryEntry(ps, pkg, pkg.normalizedName());
+            String legacyName = normalizeKeyPart(pkg.name());
+            if (value.isEmpty() && "pypi".equalsIgnoreCase(pkg.ecosystem()) && !legacyName.equals(pkg.normalizedName())) {
+                return queryEntry(ps, pkg, legacyName);
             }
+            return value;
         } catch (SQLException e) {
             throw new CacheException("Failed to query H2 cache for " + pkg.getFullName(), e);
         }
     }
 
+    private Optional<String> queryEntry(PreparedStatement ps, PackageId pkg, String name) throws SQLException {
+        bindKey(ps, pkg, name);
+        try (ResultSet rs = ps.executeQuery()) {
+            if (!rs.next() || isExpired(rs.getLong(2))) {
+                return Optional.empty();
+            }
+            return Optional.ofNullable(rs.getString(1));
+        }
+    }
+
     private void upsertEntry(String sql, PackageId pkg, String value) {
         try (Connection conn = openConnection(); PreparedStatement ps = conn.prepareStatement(sql)) {
-            bindKey(ps, pkg);
+            bindKey(ps, pkg, pkg.normalizedName());
             ps.setString(4, value);
             ps.setLong(5, clock.millis());
             ps.executeUpdate();
@@ -165,9 +176,9 @@ public class H2MetadataCache implements VulnerabilityCache {
         }
     }
 
-    private void bindKey(PreparedStatement ps, PackageId pkg) throws SQLException {
+    private void bindKey(PreparedStatement ps, PackageId pkg, String name) throws SQLException {
         ps.setString(1, normalizeKeyPart(pkg.ecosystem()));
-        ps.setString(2, normalizeKeyPart(pkg.name()));
+        ps.setString(2, name);
         ps.setString(3, pkg.version().trim());
     }
 
@@ -177,7 +188,7 @@ public class H2MetadataCache implements VulnerabilityCache {
 
     private boolean isExpired(long cachedAtMs) {
         long ageMs = clock.millis() - cachedAtMs;
-        return ageMs > ttl.toMillis();
+        return ageMs < 0 || ageMs > ttl.toMillis();
     }
 
     private Connection openConnection() throws SQLException {
