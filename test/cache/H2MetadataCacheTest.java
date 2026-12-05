@@ -94,4 +94,15 @@ class H2MetadataCacheTest {
         assertEquals(Optional.of("{\"vulns\":[]}"), reader.findValidPayload(pkg));
         assertEquals(Optional.of("MIT"), reader.getLicense(pkg));
     }
+    @Test
+    void usesCaseSensitiveMavenCoordinatesAndValidatesFileCachePaths(@TempDir Path tempDir) {
+        assertThrows(IllegalArgumentException.class, () -> new H2MetadataCache(tempDir.resolve("cache;notes")));
+        var cache = new H2MetadataCache(tempDir.resolve("cache"));
+        var upper = new PackageId("Maven", "example:Tool", "1.0");
+        var lower = new PackageId("Maven", "example:tool", "1.0");
+        cache.putLicense(upper, "MIT");
+        assertEquals(Optional.of("MIT"), cache.getLicense(upper));
+        assertTrue(cache.getLicense(lower).isEmpty());
+    }
+
 }
